@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { useAuthStore } from "../../../store/auth.store";
 import { io, Socket } from "socket.io-client";
 import { motion, AnimatePresence } from "framer-motion";
-import { Users, LayoutDashboard, Settings, User, Trophy, Play, CheckCircle, XCircle, RotateCcw, AlertTriangle, Menu, Maximize, Monitor, Loader2 } from "lucide-react";
+import { Users, LayoutDashboard, Settings, User, Trophy, Play, CheckCircle, XCircle, RotateCcw, AlertTriangle, Menu, Maximize, Monitor, Loader2, Lock, Zap, PartyPopper, Star, Eye, EyeOff, ChevronLeft, ChevronRight } from "lucide-react";
 import confetti from "canvas-confetti";
 import { posthog } from "@/lib/posthog";
 
@@ -30,6 +30,14 @@ const describeArc = (x: number, y: number, radius: number, startAngle: number, e
         "A", radius, radius, 0, largeArcFlag, 0, end.x, end.y,
         "Z"
     ].join(" ");
+};
+
+const formatPurse = (n: number | string | undefined): string => {
+    const num = Number(n) || 0;
+    if (num >= 10000000) return `₹${(num / 10000000).toFixed(1)}Cr`;
+    if (num >= 100000) return `₹${(num / 100000).toFixed(1)}L`;
+    if (num >= 1000) return `₹${(num / 1000).toFixed(0)}K`;
+    return `₹${num}`;
 };
 
 export default function OrganizerLiveDashboard() {
@@ -70,6 +78,16 @@ export default function OrganizerLiveDashboard() {
     const [isUnsold, setIsUnsold] = useState(false);
     const [settings, setSettings] = useState<any>(null);
     const [confettiEnabled, setConfettiEnabled] = useState(true);
+    const [showViewerCount, setShowViewerCount] = useState(true);
+    const [viewerCount, setViewerCount] = useState(0);
+    const [bidPulseKey, setBidPulseKey] = useState(0);
+    const [teamButtonSize, setTeamButtonSize] = useState(56);
+    const [needsScroll, setNeedsScroll] = useState(false);
+    const [canScrollLeft, setCanScrollLeft] = useState(false);
+    const [canScrollRight, setCanScrollRight] = useState(false);
+
+    const teamsScrollRef = useRef<HTMLDivElement | null>(null);
+    const teamsBarRef = useRef<HTMLDivElement | null>(null);
 
     // Feedback states
     const [showFeedbackModal, setShowFeedbackModal] = useState(false);
@@ -172,8 +190,63 @@ export default function OrganizerLiveDashboard() {
                 window.localStorage.setItem("confettiEnabled", "true");
                 setConfettiEnabled(true);
             }
+            const savedViewer = window.localStorage.getItem("showViewerCount");
+            if (savedViewer !== null) {
+                setShowViewerCount(savedViewer === "true");
+            } else {
+                window.localStorage.setItem("showViewerCount", "true");
+                setShowViewerCount(true);
+            }
         } catch (e) { }
     }, []);
+    useEffect(() => {
+        const el = teamsBarRef.current;
+        if (!el) return;
+
+        const updateLayout = () => {
+            const width = el.clientWidth;
+            const count = Math.max(1, teams.length);
+            const gap = 8;
+            const horizontalPadding = 16;
+            const MAX_SIZE = 56;   // comfortable
+            const MIN_FIT = 40;   // smallest that still shows all teams
+            const MIN_SCROLL = 40; // size used when scrolling
+
+            // How big could buttons be if every team must fit without scroll?
+            const ideal = Math.floor(
+                (width - horizontalPadding - (count - 1) * gap) / count
+            );
+
+            if (ideal >= MIN_FIT) {
+                // Everything fits — use the largest size up to MAX
+                setTeamButtonSize(Math.min(MAX_SIZE, ideal));
+                setNeedsScroll(false);
+                setCanScrollLeft(false);
+                setCanScrollRight(false);
+            } else {
+                // Too many teams — fixed readable size + scroll
+                setTeamButtonSize(MIN_SCROLL);
+                setNeedsScroll(true);
+            }
+        };
+
+        updateLayout();
+        const ro = new ResizeObserver(updateLayout);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [teams.length]);
+    useEffect(() => {
+        if (teamsScrollRef.current) teamsScrollRef.current.scrollLeft = 0;
+    }, [teams.length]);
+
+    // Track scroll edges so arrow buttons can disable correctly
+    const handleTeamsScroll = () => {
+        const el = teamsScrollRef.current;
+        if (!el) return;
+        setCanScrollLeft(el.scrollLeft > 4);
+        setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+    };
+
     // Setup Socket
     useEffect(() => {
         if (!firebaseToken || !auctionId) return;
@@ -193,6 +266,11 @@ export default function OrganizerLiveDashboard() {
             toast.dismiss("socket-disconnect");
             toast.success("Connected to auction server!", { duration: 3000 });
             socket.emit("init_auction", { auctionId });
+            try {
+                const savedViewer = window.localStorage.getItem("showViewerCount");
+                const enabled = savedViewer === null ? true : savedViewer === "true";
+                socket.emit("toggle_viewer_count", { auctionId, enabled });
+            } catch (e) { }
         });
 
         socket.on("disconnect", () => {
@@ -334,8 +412,24 @@ export default function OrganizerLiveDashboard() {
             }
         });
 
+        socket.on("viewer_count", (data: { count?: number; showViewerCount?: boolean }) => {
+            if (typeof data?.count === "number") {
+                setViewerCount(data.count);
+            }
+            if (typeof data?.showViewerCount === "boolean") {
+                setShowViewerCount(data.showViewerCount);
+            }
+        });
+
+        socket.on("viewer_count_visibility", (data: { showViewerCount?: boolean }) => {
+            if (typeof data?.showViewerCount === "boolean") {
+                setShowViewerCount(data.showViewerCount);
+            }
+        });
+
         socket.on("new_bid_patch", (data: any) => {
             setCurrentBid(data.amount);
+            setBidPulseKey((k) => k + 1);
 
             // Update specific team budget optimistically
             setTeams((prev) => prev.map(t =>
@@ -595,20 +689,22 @@ export default function OrganizerLiveDashboard() {
                 {/* Horizontal decorative line under header - added */}
                 <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent"></div>
 
-                <div className="flex h-full gap-2">
-                    {["LIVE", "PLAYERS", "TEAMS", "CATEGORIES", "BOOSTER", "SETTINGS"].map((tab) => (
-                        <button
-                            key={tab}
-                            onClick={() => setActiveTab(tab)}
-                            className={`h-full px-4 flex items-center justify-center font-bold text-xs tracking-widest uppercase transition-all relative cursor-pointer
-                    ${activeTab === tab ? "text-white" : "text-white/40 hover:text-white/80"}`}
-                        >
-                            {tab}
-                            {activeTab === tab && (
-                                <motion.div layoutId="headerTab" className="absolute bottom-0 left-0 right-0 h-0.5 bg-white rounded-t-md shadow-[0_0_10px_#ffffff]" />
-                            )}
-                        </button>
-                    ))}
+                <div className="flex items-center h-full gap-4">
+                    <div className="flex h-full gap-2">
+                        {["LIVE", "PLAYERS", "TEAMS", "CATEGORIES", "BOOSTER", "SETTINGS"].map((tab) => (
+                            <button
+                                key={tab}
+                                onClick={() => setActiveTab(tab)}
+                                className={`h-full px-4 flex items-center justify-center font-bold text-xs tracking-widest uppercase transition-all relative cursor-pointer
+                        ${activeTab === tab ? "text-white" : "text-white/40 hover:text-white/80"}`}
+                            >
+                                {tab}
+                                {activeTab === tab && (
+                                    <motion.div layoutId="headerTab" className="absolute bottom-0 left-0 right-0 h-0.5 bg-white rounded-t-md shadow-[0_0_10px_#ffffff]" />
+                                )}
+                            </button>
+                        ))}
+                    </div>
                 </div>
             </header>
 
@@ -642,7 +738,7 @@ export default function OrganizerLiveDashboard() {
 
                 {/* LIVE TAB - Left/Right Split */}
                 {activeTab === "LIVE" && (
-                    <div className="flex flex-col lg:flex-row w-full h-full items-center justify-center gap-12 p-8 lg:p-12 overflow-y-auto custom-scrollbar z-10">
+                    <div className="flex flex-col lg:flex-row w-full h-full items-center justify-center gap-12 p-8 lg:p-12 overflow-y-auto hide-scrollbar z-10">
                         {currentPlayer ? (
                             <>
                                 {/* Left: Player Rectangular Card (glowing blue border like logo-1.png) */}
@@ -709,7 +805,13 @@ export default function OrganizerLiveDashboard() {
                                 <div className="flex flex-col gap-6 w-80 shrink-0">
                                     {/* Current Bidding Team Info */}
                                     {topBidderName !== "None" && topBidderName !== "Unknown" ? (
-                                        <div className="bg-black/40 border border-[#FFD500]/30 shadow-[0_0_20px_rgba(255,213,0,0.15)] rounded-3xl p-6 flex flex-col items-center text-center gap-4 backdrop-blur-md">
+                                        <motion.div
+                                            key={`bidder-${bidPulseKey}`}
+                                            initial={bidPulseKey > 0 ? { scale: 0.96 } : false}
+                                            animate={{ scale: 1 }}
+                                            transition={{ duration: 0.25, ease: "easeOut" }}
+                                            className="bg-black/40 border border-[#FFD500]/30 shadow-[0_0_20px_rgba(255,213,0,0.15)] rounded-3xl p-6 flex flex-col items-center text-center gap-4 backdrop-blur-md"
+                                        >
                                             <div className="w-28 h-28 bg-white/5 rounded-full flex items-center justify-center p-2 border border-white/10 shrink-0 overflow-hidden">
                                                 {teams.find((t: any) => t.name === topBidderName)?.logo ? (
                                                     <img src={teams.find((t: any) => t.name === topBidderName).logo} className="w-full h-full object-contain rounded-full" />
@@ -732,7 +834,7 @@ export default function OrganizerLiveDashboard() {
                                                     </div>
                                                 </div>
                                             </div>
-                                        </div>
+                                        </motion.div>
                                     ) : (
                                         <div className="bg-black/20 border border-dashed border-white/10 rounded-3xl p-6 text-center text-white/30 text-xs font-bold">
                                             No bids placed yet
@@ -742,7 +844,15 @@ export default function OrganizerLiveDashboard() {
                                     {/* Current Bid Display */}
                                     <div className="bg-black/40 border border-white/10 rounded-3xl p-6 shadow-xl flex flex-col items-center justify-center relative overflow-hidden">
                                         <span className="text-white/40 text-xs font-black uppercase tracking-widest">Current Bid</span>
-                                        <span className="text-4xl lg:text-5xl font-black text-white mt-2 drop-shadow-md">₹{(currentBid || 0).toLocaleString()}</span>
+                                        <motion.span
+                                            key={`bid-val-${bidPulseKey}`}
+                                            initial={bidPulseKey > 0 ? { scale: 1.08, color: "#FFD500" } : false}
+                                            animate={{ scale: 1, color: "#FFFFFF" }}
+                                            transition={{ duration: 0.3, ease: "easeOut" }}
+                                            className="text-4xl lg:text-5xl font-black text-white mt-2 drop-shadow-md"
+                                        >
+                                            ₹{(currentBid || 0).toLocaleString()}
+                                        </motion.span>
                                     </div>
                                 </div>
                             </>
@@ -834,15 +944,15 @@ export default function OrganizerLiveDashboard() {
                 {/* TEAMS TAB */}
                 {activeTab === "TEAMS" && (
                     <div className="w-full h-full overflow-y-auto custom-scrollbar flex flex-col gap-4">
-                        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 px-2 pb-8">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-8 px-2 pb-8">
                             {teams.map((t: any) => (
                                 <div key={t.id} onClick={() => setSelectedTeam(t)} className="bg-black/40 backdrop-blur-md border border-white/10 rounded-3xl p-6 cursor-pointer hover:border-white/30 hover:bg-white/5 transition-all group overflow-hidden relative shadow-lg">
                                     <div className="flex items-center gap-4 mb-6">
                                         <div className="w-16 h-16 rounded-full border-2 border-white/10 overflow-hidden bg-white/5 flex items-center justify-center p-1 shrink-0 group-hover:border-white/30 transition-colors">
                                             {t.logo ? <img src={t.logo} className="w-full h-full object-contain" /> : <div className="text-xs font-bold text-white/50">{t.shortName}</div>}
                                         </div>
-                                        <div className="flex flex-col">
-                                            <h3 className="font-black text-lg uppercase leading-tight truncate" title={t.name}>{t.name}</h3>
+                                        <div className="flex flex-col flex-1 min-w-0">
+                                            <h3 className="font-black text-base lg:text-lg uppercase leading-tight whitespace-normal break-words" title={t.name}>{t.name}</h3>
                                             <span className="text-yellow-400 font-black text-sm mt-1 drop-shadow-md">₹{(t.purse || 0).toLocaleString()} <span className="text-white/40 text-xs">left</span></span>
                                         </div>
                                     </div>
@@ -859,11 +969,11 @@ export default function OrganizerLiveDashboard() {
                                     {/* Additional team stats */}
                                     <div className="flex justify-between mt-4 pt-3 border-t border-white/10 text-[11px] font-bold">
                                         <div className="flex items-center gap-1">
-                                            <span className="text-white/40">🔒 Reserved:</span>
+                                            <span className="text-white/40 flex items-center gap-1"><Lock className="w-3 h-3" /> Reserved:</span>
                                             <span className="text-white">₹{(t.reserved || 0).toLocaleString()}</span>
                                         </div>
                                         <div className="flex items-center gap-1">
-                                            <span className="text-white/40">⚡ Boosters:</span>
+                                            <span className="text-white/40 flex items-center gap-1"><Zap className="w-3 h-3 text-yellow-400" /> Boosters:</span>
                                             <span className="text-yellow-400">{t.boostersUsed || 0}</span>
                                         </div>
                                     </div>
@@ -914,6 +1024,23 @@ export default function OrganizerLiveDashboard() {
                                             } catch (e) { }
                                         }} className={`w-14 h-8 rounded-full transition-colors relative flex items-center shadow-inner cursor-pointer ${confettiEnabled ? 'bg-yellow-500' : 'bg-black/80 border border-white/10'}`}>
                                             <div className={`w-6 h-6 rounded-full absolute transition-all shadow-md ${confettiEnabled ? 'right-1 bg-white' : 'left-1 bg-white/50'}`} />
+                                        </button>
+                                    </div>
+
+                                    <div className="flex items-center justify-between p-4 bg-white/5 rounded-2xl border border-white/5 hover:border-white/10 transition-colors">
+                                        <div className="flex flex-col">
+                                            <span className="font-black text-sm uppercase tracking-widest">Show Viewer Count</span>
+                                            <span className="text-[10px] text-white/40 font-bold uppercase mt-1">Display Live Spectators on View Page</span>
+                                        </div>
+                                        <button onClick={() => {
+                                            const val = !showViewerCount;
+                                            setShowViewerCount(val);
+                                            try {
+                                                window.localStorage.setItem("showViewerCount", String(val));
+                                            } catch (e) { }
+                                            socketRef.current?.emit("toggle_viewer_count", { auctionId, enabled: val });
+                                        }} className={`w-14 h-8 rounded-full transition-colors relative flex items-center shadow-inner cursor-pointer ${showViewerCount ? 'bg-yellow-500' : 'bg-black/80 border border-white/10'}`}>
+                                            <div className={`w-6 h-6 rounded-full absolute transition-all shadow-md ${showViewerCount ? 'right-1 bg-white' : 'left-1 bg-white/50'}`} />
                                         </button>
                                     </div>
 
@@ -1131,7 +1258,7 @@ export default function OrganizerLiveDashboard() {
             <div className="absolute bottom-0 left-0 right-0 h-24 bg-[#0a0a14]/95 backdrop-blur-2xl border-t border-white/10 px-6 flex items-center justify-between z-50 shadow-[0_-10px_50px_rgba(0,0,0,0.8)]">
                 {/* Left side actions - improved button sizes and spacing */}
 
-                <div className="flex items-center h-full max-w-[80%] overflow-hidden">
+                <div className="flex items-center h-full flex-1 min-w-0">
                     <div className="flex shrink-0 items-center gap-4 mr-6 border-r border-white/10 pr-6 h-full py-2">
                         {status === "BIDDING" ? (
                             <>
@@ -1159,30 +1286,77 @@ export default function OrganizerLiveDashboard() {
                         )}
                     </div>
 
-                    {/* Middle: Team bidding buttons - fixed tooltip positioning */}
-                    <div className="flex justify-center items-center h-full flex-1 overflow-x-auto overflow-y-visible custom-scrollbar px-2">
-                        <div className="flex items-center gap-4">
-                            {teams.map(t => (
-                                <div key={t.id} className="relative inline-block group">
+                    {/* Middle: Team bidding buttons - paginated without horizontal scrollbar */}
+                    <div ref={teamsBarRef} className="flex-1 min-w-0 h-full flex items-center px-2">
+                        {/* Left scroll arrow */}
+                        {needsScroll && (
+                            <button
+                                type="button"
+                                onClick={() => teamsScrollRef.current?.scrollBy({ left: -240, behavior: "smooth" })}
+                                disabled={!canScrollLeft}
+                                className="shrink-0 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center border border-white/15 transition-colors cursor-pointer mr-2"
+                                title="Scroll teams left"
+                            >
+                                <ChevronLeft className="w-4 h-4 text-white" />
+                            </button>
+                        )}
+
+                        {/* Team buttons — all visible when they fit, horizontal scroll when not */}
+                        <div
+                            ref={teamsScrollRef}
+                            onScroll={needsScroll ? handleTeamsScroll : undefined}
+                            className={`flex items-center h-full gap-2 flex-1 min-w-0 ${needsScroll
+                                ? "overflow-x-auto scrollbar-hide justify-start"
+                                : "justify-center overflow-visible"
+                                }`}
+                        >
+                            {teams.map((t: any) => (
+                                <div
+                                    key={t.id}
+                                    className="shrink-0 flex flex-col items-center justify-center"
+                                    style={{ scrollSnapAlign: "start" }}
+                                >
                                     <button
                                         onClick={() => placeBid(t.id)}
-                                        className="shrink-0 w-14 h-14 rounded-full border-2 border-white/10 hover:border-green-400 hover:scale-105 bg-white/5 overflow-hidden transition-all shadow-[0_4px_10px_rgba(0,0,0,0.5)] cursor-pointer"
-                                        title={`Bid for ${t.name} (₹${t.purse?.toLocaleString()} left)`}
+                                        style={{ width: teamButtonSize, height: teamButtonSize }}
+                                        title={`${t.name}\n${formatPurse(t.purse)} left · ${t.playersCount || 0} players`}
+                                        className="rounded-full border-2 border-white/10 hover:border-green-400 hover:scale-105 active:scale-95 bg-white/5 overflow-hidden transition-all shadow-[0_4px_10px_rgba(0,0,0,0.5)] cursor-pointer flex items-center justify-center"
                                     >
                                         {t.logo ? (
-                                            <img src={t.logo} className="w-full h-full object-contain p-1" />
+                                            <img
+                                                src={t.logo}
+                                                alt={t.name}
+                                                className="w-full h-full object-contain p-1 pointer-events-none"
+                                            />
                                         ) : (
-                                            <span className="text-xs font-black text-white/70">{t.shortName || t.name?.substring(0, 2) || "TM"}</span>
+                                            <span className="text-xs font-black text-white/70 pointer-events-none">
+                                                {t.shortName || t.name?.substring(0, 2) || "TM"}
+                                            </span>
                                         )}
                                     </button>
-                                    {/* Styled tooltip - much higher offset to clear bottom bar */}
-                                    <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 -translate-y-6 mb-24 px-3 py-1.5 bg-black/90 backdrop-blur-md text-white text-xs font-bold rounded-md whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-[9999] shadow-lg border border-white/20">
-                                        {t.name}<br />
-                                        <span className="text-green-400">₹{t.purse?.toLocaleString()}</span> left
-                                    </div>
+
+                                    {/* Purse under logo — only when buttons are large enough to keep it readable */}
+                                    {teamButtonSize >= 48 && (
+                                        <span className="mt-1 text-[9px] font-black text-yellow-400 leading-none whitespace-nowrap">
+                                            {formatPurse(t.purse)}
+                                        </span>
+                                    )}
                                 </div>
                             ))}
                         </div>
+
+                        {/* Right scroll arrow */}
+                        {needsScroll && (
+                            <button
+                                type="button"
+                                onClick={() => teamsScrollRef.current?.scrollBy({ left: 240, behavior: "smooth" })}
+                                disabled={!canScrollRight}
+                                className="shrink-0 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center border border-white/15 transition-colors cursor-pointer ml-2"
+                                title="Scroll teams right"
+                            >
+                                <ChevronRight className="w-4 h-4 text-white" />
+                            </button>
+                        )}
                     </div>
                 </div>
 
@@ -1466,7 +1640,7 @@ export default function OrganizerLiveDashboard() {
                         >
                             <div className="text-center flex flex-col items-center gap-2">
                                 <Trophy size={48} className="text-yellow-400 animate-bounce" />
-                                <h2 className="text-2xl font-black uppercase tracking-wider mt-2">🎉 Auction Completed!</h2>
+                                <h2 className="text-2xl font-black uppercase tracking-wider mt-2 flex items-center justify-center gap-2"><PartyPopper className="w-6 h-6 text-yellow-400" /> Auction Completed!</h2>
                                 <p className="text-white/60 text-xs font-bold uppercase tracking-wider">Congratulations on hosting your first auction!</p>
                             </div>
 
@@ -1480,7 +1654,7 @@ export default function OrganizerLiveDashboard() {
                                             onClick={() => setFeedbackRating(star)}
                                             className={`transition-all duration-200 transform hover:scale-125 cursor-pointer ${star <= feedbackRating ? "text-yellow-400" : "text-white/20"}`}
                                         >
-                                            ★
+                                            <Star className={`w-7 h-7 ${star <= feedbackRating ? "fill-yellow-400 text-yellow-400" : "text-white/20"}`} />
                                         </button>
                                     ))}
                                 </div>
@@ -1535,6 +1709,8 @@ export default function OrganizerLiveDashboard() {
             <style dangerouslySetInnerHTML={{
                 __html: `
                 .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+                .scrollbar-hide::-webkit-scrollbar { display: none;}
+                .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
                 .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
                 .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.1); border-radius: 10px; }
                 .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.3); }

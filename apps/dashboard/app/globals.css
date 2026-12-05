@@ -82,6 +82,26 @@
   /* Chrome/Safari */
 }
 
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #ffba00 rgba(1, 41, 114, 0.4);
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: rgba(1, 41, 114, 0.4);
+  border-radius: 99px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #ffba00;
+  border-radius: 99px;
+}
+
 .chrono-wrapper,
 .chrono-wrapper * {
   transform: none !important;

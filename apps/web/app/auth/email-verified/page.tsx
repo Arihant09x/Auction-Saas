@@ -5,7 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { motion } from "framer-motion";
 import { CheckCircle2, XCircle, RefreshCw, LogIn, ArrowRight } from "lucide-react";
-import { auth } from "@/lib/firebase";
+import { auth, getFirebaseAuth } from "@/lib/firebase";
 import { applyActionCode, onAuthStateChanged, sendEmailVerification } from "firebase/auth";
 import { ParticlesBackground } from "@/components/ui/ParticlesBackground";
 import { Button } from "@repo/ui/button";
@@ -66,6 +66,7 @@ function EmailVerifiedContent() {
     const oobCode = params.get("oobCode");
 
     let actionApplied = false;
+    const auth = await getFirebaseAuth();
 
     if (mode === "verifyEmail" && oobCode) {
       try {
@@ -125,14 +126,30 @@ function EmailVerifiedContent() {
   };
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, () => {
-      handleVerificationFlow();
-    });
+    let isCancelled = false;
+    let unsubscribe: (() => void) | undefined;
+    getFirebaseAuth()
+      .then((fbAuth) => {
+        if (isCancelled) return;
+        unsubscribe = onAuthStateChanged(fbAuth, () => {
+          handleVerificationFlow();
+        });
+      })
+      .catch(() => {
+        if (!isCancelled) {
+          setStatus("error");
+          setErrorMessage("Failed to initialize authentication.");
+        }
+      });
 
-    return () => unsubscribe();
+    return () => {
+      isCancelled = true;
+      if (unsubscribe) unsubscribe();
+    };
   }, []);
 
   const handleManualCheck = async () => {
+    const auth = await getFirebaseAuth();
     if (auth.currentUser) {
       setStatus("loading");
       try {
@@ -159,6 +176,7 @@ function EmailVerifiedContent() {
     if (resendCooldown > 0 || isResending) return;
     setIsResending(true);
     try {
+      const auth = await getFirebaseAuth();
       if (auth.currentUser) {
         const actionCodeSettings = {
           url: process.env.NEXT_PUBLIC_EMAIL_VERIFICATION_URL || "https://auction11.live/auth/email-verified",
@@ -214,11 +232,11 @@ function EmailVerifiedContent() {
               <p className="text-xs text-white/60">Redirecting to your dashboard in a moment...</p>
 
               <Button
-                onClick={() => {
-                  if (auth.currentUser) {
-                    auth.currentUser.getIdToken().then((token: string) => {
-                      window.location.href = `${DASHBOARD_URL}/auth/sync?token=${token}&next=/dashboard/organizer`;
-                    });
+                onClick={async () => {
+                  const fbAuth = auth ?? (await getFirebaseAuth());
+                  if (fbAuth.currentUser) {
+                    const token = await fbAuth.currentUser.getIdToken();
+                    window.location.href = `${DASHBOARD_URL}/auth/sync?token=${token}&next=/dashboard/organizer`;
                   } else {
                     window.location.href = `${DASHBOARD_URL}/login`;
                   }
@@ -297,7 +315,7 @@ function EmailVerifiedContent() {
                   <RefreshCw size={18} /> Try Again / Check Status
                 </Button>
 
-                {auth.currentUser && (
+                {auth?.currentUser && (
                   <button
                     onClick={handleResendEmail}
                     disabled={resendCooldown > 0 || isResending}

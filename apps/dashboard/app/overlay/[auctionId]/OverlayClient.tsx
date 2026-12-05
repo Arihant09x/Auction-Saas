@@ -272,25 +272,25 @@ export default function OverlayClient({
     }
 
     return (
-        <div className="flex flex-col w-full h-screen relative items-end justify-center pb-20 px-10 font-poppins overflow-hidden bg-transparent">
+        <div className="flex flex-col w-full h-screen relative items-end justify-center pb-20 px-10 font-poppins overflow-hidden bg-black">
             {/* Marketing Watermarks */}
             <div className="absolute top-10 left-10 opacity-15 pointer-events-none z-0">
                 {auctionLogo ? (
                     <img src={auctionLogo} alt="Auction Logo" className="w-32 h-32 object-contain grayscale brightness-200" />
                 ) : (
                     <div className="w-32 h-32 border-4 border-white/20 rounded-full flex items-center justify-center">
-                        <span className="text-white/40 font-black text-2xl">AUCTION</span>
+                        <span className="text-white/40 font-black text-xs text-center">{auctionName}</span>
                     </div>
                 )}
             </div>
-            <div className="absolute top-10 right-10 opacity-15 pointer-events-none z-0">
+            <div className="absolute top-0 right-10 opacity-15 pointer-events-none z-0">
                 <img src="/final-1.png" alt="Website Logo" className="w-32 h-32 object-contain grayscale brightness-200" />
             </div>
 
             {/* Status Bar Top */}
             <div className="absolute top-10 left-10 flex items-center gap-4 z-50">
                 {!connected && (
-                    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="bg-amber-500/80 text-white text-xs font-black px-4 py-3 rounded-2xl backdrop-blur-sm shadow-xl tracking-widest">
+                    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="bg-[#0A307F] text-white text-xs font-black px-4 py-3 rounded-xl backdrop-blur-sm shadow-xl tracking-widest">
                         SYNCING...
                     </motion.div>
                 )}

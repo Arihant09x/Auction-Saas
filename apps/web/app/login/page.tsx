@@ -11,7 +11,7 @@ import { uploadImage } from "@/app/actions/cloudinary";
 import { ParticlesBackground } from "@/components/ui/ParticlesBackground";
 import { Button } from "@repo/ui/button";
 
-import { auth } from "@/lib/firebase";
+import { getFirebaseAuth } from "@/lib/firebase";
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -241,6 +241,7 @@ export default function LoginPage() {
       }
 
       // 2. Create Firebase Account
+      const auth = await getFirebaseAuth();
       const cred = await createUserWithEmailAndPassword(auth, data.email, data.password);
       createdUser = cred.user;
 
@@ -300,6 +301,7 @@ export default function LoginPage() {
   const handleCheckEmailVerification = async () => {
     setLoading(true);
     try {
+      const auth = await getFirebaseAuth();
       if (!auth.currentUser) {
         toast.error("Session expired. Please log in.");
         setViewMode("login");
@@ -351,6 +353,7 @@ export default function LoginPage() {
     if (cooldown > 0) return;
     setLoading(true);
     try {
+      const auth = await getFirebaseAuth();
       if (auth.currentUser) {
         await sendEmailVerification(auth.currentUser, getActionCodeSettings());
         setCooldown(60);
@@ -375,6 +378,7 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
+      const auth = await getFirebaseAuth();
       const cred = await signInWithEmailAndPassword(auth, data.email, data.password);
       const idToken = await cred.user.getIdToken();
 
@@ -438,6 +442,7 @@ export default function LoginPage() {
   const handleGoogleLogin = async () => {
     setLoading(true);
     try {
+      const auth = await getFirebaseAuth();
       const provider = new GoogleAuthProvider();
       const cred = await signInWithPopup(auth, provider);
       const idToken = await cred.user.getIdToken();
@@ -500,6 +505,7 @@ export default function LoginPage() {
   const onForgotPasswordSubmit = async (data: ForgotPasswordFormValues) => {
     setLoading(true);
     try {
+      const auth = await getFirebaseAuth();
       await sendPasswordResetEmail(auth, data.email);
       toast.success("If an eligible account exists with this email, a password reset link has been sent.");
       forgotForm.reset();

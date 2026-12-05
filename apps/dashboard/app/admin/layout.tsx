@@ -22,7 +22,7 @@ import {
   Bell,
 } from "lucide-react";
 import { signOut } from "firebase/auth";
-import { auth } from "../../lib/firebase";
+import { getFirebaseAuth } from "../../lib/firebase";
 
 
 const MAIN_WEBSITE_URL =
@@ -99,7 +99,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   const handleLogout = async () => {
     try {
-      if (auth && typeof auth.signOut === "function") await signOut(auth);
+      const fbAuth = await getFirebaseAuth();
+      await signOut(fbAuth);
     } catch { /* ignore */ }
     logout();
     if (typeof window !== "undefined") {

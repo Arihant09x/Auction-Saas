@@ -7,7 +7,7 @@ import { useAuthStore } from "../../../store/auth.store";
 import { useAuctions, useJoinedAuctions } from "../../../hooks/useAuctions";
 import { User, Mail, Award, MapPin, Gavel, Users, Loader2, ShieldCheck, ShieldAlert, Lock, CheckCircle2, KeyRound, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
-import { auth } from "../../../lib/firebase";
+import { getFirebaseAuth } from "../../../lib/firebase";
 import { EmailAuthProvider, linkWithCredential, sendEmailVerification } from "firebase/auth";
 
 export default function ProfilePage() {
@@ -54,6 +54,7 @@ export default function ProfilePage() {
         if (resendCooldown > 0) return;
         setVerifyLoading(true);
         try {
+            const auth = await getFirebaseAuth();
             if (auth.currentUser) {
                 const actionCodeSettings = {
                     url: process.env.NEXT_PUBLIC_EMAIL_VERIFICATION_URL || "https://auction11.live/auth/email-verified",
@@ -80,6 +81,7 @@ export default function ProfilePage() {
     const handleCheckEmailVerification = async () => {
         setVerifyLoading(true);
         try {
+            const auth = await getFirebaseAuth();
             if (auth.currentUser) {
                 await auth.currentUser.reload();
                 if (auth.currentUser.emailVerified) {
@@ -127,6 +129,7 @@ export default function ProfilePage() {
 
         setPasswordLoading(true);
         try {
+            const auth = await getFirebaseAuth();
             if (auth.currentUser) {
                 try {
                     const cred = EmailAuthProvider.credential(userData.email, newPassword);

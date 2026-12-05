@@ -1,57 +1,21 @@
-"use server";
-
-import crypto from "crypto";
-
-export async function uploadImage(formData: FormData) {
-    const file = formData.get("file") as File;
+export async function uploadImage(formData: FormData): Promise<string> {
+    const file = formData.get("file");
     if (!file) throw new Error("No file provided");
 
-    const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME;
-    const apiKey = process.env.NEXT_PUBLIC_CLOUDINARY_API_KEY;
-    const apiSecret = process.env.NEXT_PUBLIC_CLOUDINARY_API_SECRET;
-
-    if (!cloudName || !apiKey || !apiSecret) {
-        throw new Error("Cloudinary configuration missing in environment variables");
-    }
-
-    const timestamp = Math.round(new Date().getTime() / 1000);
-    const folder = "Auction 11";
-
-    // 1. Prepare parameters for signature
-    const paramsToSign = {
-        folder,
-        timestamp,
-    };
-
-    // 2. Sort and sign
-    const sortedKeys = Object.keys(paramsToSign).sort();
-    const stringToSign = sortedKeys
-        .map(key => `${key}=${(paramsToSign as any)[key]}`)
-        .join("&") + apiSecret;
-
-    const signature = crypto
-        .createHash("sha1")
-        .update(stringToSign)
-        .digest("hex");
-
-    // 3. Prepare upload payload
-    const uploadFormData = new FormData();
-    uploadFormData.append("file", file);
-    uploadFormData.append("api_key", apiKey);
-    uploadFormData.append("timestamp", timestamp.toString());
-    uploadFormData.append("signature", signature);
-    uploadFormData.append("folder", folder);
-
-    const response = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3000";
+    const response = await fetch(`${apiUrl}/upload/image`, {
         method: "POST",
-        body: uploadFormData,
+        body: formData,
     });
 
+    const json = await response.json().catch(() => ({}));
     if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.message || "Failed to upload image to Cloudinary");
+        throw new Error(json?.message || json?.error || "Failed to upload image");
     }
 
-    const data = await response.json();
-    return data.secure_url as string;
+    const url = json?.data?.url || json?.url;
+    if (!url) {
+        throw new Error("Invalid upload response from server");
+    }
+    return url as string;
 }

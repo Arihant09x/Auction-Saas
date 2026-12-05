@@ -1,11 +1,43 @@
-import { Controller, Post, Body, UseGuards, Request, HttpCode, HttpStatus } from "@nestjs/common";
+import { Controller, Get, Post, Body, UseGuards, Request, HttpCode, HttpStatus } from "@nestjs/common";
 import { AuthGuard } from "@nestjs/passport";
 import { AuthService } from "./auth.service";
 import { Throttle } from "@nestjs/throttler";
+import { ConfigService } from "@nestjs/config";
+import { cleanEnvString } from "../../sanitize-env";
 
 @Controller("auth")
 export class AuthController {
-  constructor(private authService: AuthService) { }
+  constructor(
+    private authService: AuthService,
+    private configService: ConfigService,
+  ) { }
+
+  @Get("firebase-config")
+  getFirebaseClientConfig() {
+    return {
+      apiKey: cleanEnvString(
+        this.configService.get<string>("firebaseClient.apiKey") || process.env.FIREBASE_WEB_API_KEY,
+      ),
+      authDomain: cleanEnvString(
+        this.configService.get<string>("firebaseClient.authDomain") || process.env.FIREBASE_AUTH_DOMAIN,
+      ),
+      projectId: cleanEnvString(
+        this.configService.get<string>("firebaseClient.projectId") || process.env.FIREBASE_PROJECT_ID,
+      ),
+      storageBucket: cleanEnvString(
+        this.configService.get<string>("firebaseClient.storageBucket") || process.env.FIREBASE_STORAGE_BUCKET,
+      ),
+      messagingSenderId: cleanEnvString(
+        this.configService.get<string>("firebaseClient.messagingSenderId") || process.env.FIREBASE_MESSAGING_SENDER_ID,
+      ),
+      appId: cleanEnvString(
+        this.configService.get<string>("firebaseClient.appId") || process.env.FIREBASE_APP_ID,
+      ),
+      measurementId: cleanEnvString(
+        this.configService.get<string>("firebaseClient.measurementId") || process.env.FIREBASE_MEASUREMENT_ID,
+      ) || undefined,
+    };
+  }
 
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post("register")

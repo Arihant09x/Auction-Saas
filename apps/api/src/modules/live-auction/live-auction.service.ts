@@ -1511,6 +1511,12 @@ export class LiveAuctionService {
       });
     }
 
+    // 4. Get live viewer count & visibility flag
+    const [viewerCount, showViewerCount] = await Promise.all([
+      this.redisService.getConnectionCount(auctionId),
+      this.redisService.getShowViewerCount(auctionId),
+    ]);
+
     return {
       auctionId,
       status: state.status || auction.status,
@@ -1520,12 +1526,15 @@ export class LiveAuctionService {
       auctionStartTime: auction.auctionStartTime || "",
       location: auction.location || "",
       sportsType: auction.sportsType || "",
+      viewerCount,
+      showViewerCount,
       snapshot,
       state,
       settings: {
         soldEffect: auction.soldEffect || "confetti-center",
         overlayTheme: auction.overlayTheme || "default",
         overlayLayout: auction.overlayLayout || "player-card",
+        showViewerCount,
       },
       serverTime: Date.now(),
     };

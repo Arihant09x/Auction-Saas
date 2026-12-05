@@ -825,4 +825,16 @@ return {
     const raw = await this.redis.get(key);
     return raw ? Number(raw) : 0;
   }
+
+  async getShowViewerCount(auctionId: string): Promise<boolean> {
+    const key = `auction:${auctionId}:show_viewer_count`;
+    const raw = await this.redis.get(key);
+    if (raw === null || raw === undefined) return true;
+    return raw !== "false" && raw !== "0";
+  }
+
+  async setShowViewerCount(auctionId: string, enabled: boolean): Promise<void> {
+    const key = `auction:${auctionId}:show_viewer_count`;
+    await this.redis.set(key, enabled ? "true" : "false", "EX", AUCTION_TTL_SECONDS);
+  }
 }

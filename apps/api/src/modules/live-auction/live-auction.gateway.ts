@@ -522,9 +522,14 @@ export class LiveAuctionGateway
       client.join(`auction:${auctionId}`);
       client.data.auctionId = auctionId;
 
-      // Increment active connection count in Redis
+      // Increment active connection count in Redis and broadcast viewer_count
       const activeConnections = await this.redisService.incrementConnectionCount(auctionId);
+      const showViewerCount = await this.redisService.getShowViewerCount(auctionId);
       (`📡 [WS MONITOR] Client connected: ${client.id} (Auction: ${auctionId}). Active connections: ${activeConnections}`);
+      this.server.to(`auction:${auctionId}`).emit("viewer_count", {
+        count: activeConnections,
+        showViewerCount,
+      });
 
       // ── Fetch shared snapshot once ─────────────────────────────────────
       let snap = await this.redisService.getDashboardSnapshot(auctionId);
@@ -640,9 +645,29 @@ export class LiveAuctionGateway
     if (auctionId) {
       const activeConnections = await this.redisService.decrementConnectionCount(auctionId);
       (`❌ Client disconnected: ${client.id} (Auction: ${auctionId}). Active connections: ${activeConnections}`);
+      this.server.to(`auction:${auctionId}`).emit("viewer_count", {
+        count: Math.max(0, activeConnections),
+      });
     } else {
       (`❌ Client disconnected: ${client.id}`);
     }
+  }
+
+  // ORGANIZER: TOGGLE VIEWER COUNT VISIBILITY
+  @SubscribeMessage("toggle_viewer_count")
+  async handleToggleViewerCount(
+    @MessageBody() data: { auctionId: string; enabled: boolean },
+    @ConnectedSocket() client: Socket,
+  ) {
+    return this.executeWithLogging("toggle_viewer_count", client, async () => {
+      await this.requireOrganizer(client, data.auctionId);
+      const enabled = Boolean(data.enabled);
+      await this.redisService.setShowViewerCount(data.auctionId, enabled);
+      this.server.to(`auction:${data.auctionId}`).emit("viewer_count_visibility", {
+        showViewerCount: enabled,
+      });
+      return { showViewerCount: enabled };
+    });
   }
 
   // 6. ORGANIZER: INIT AUCTION

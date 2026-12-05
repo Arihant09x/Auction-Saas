@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { onAuthStateChanged, onIdTokenChanged } from "firebase/auth";
-import { auth } from "../../lib/firebase";
+import { getFirebaseAuth } from "../../lib/firebase";
 import { useAuthStore } from "../../store/auth.store";
 import { Loader2 } from "lucide-react";
 
@@ -80,88 +80,104 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     useEffect(() => {
         if (!isHydrated) return;
 
-        // 1. Listen for Auth State changes
-        const unsubscribeAuth = onAuthStateChanged(auth, (fbUser) => {
-            console.error("[AuthGuard] Firebase Auth status received. User:", !!fbUser);
-            setIsFirebaseChecked(true);
+        let isCancelled = false;
+        let unsubscribeAuth: (() => void) | undefined;
+        let unsubscribeToken: (() => void) | undefined;
+        let checkAuth: ReturnType<typeof setTimeout> | undefined;
 
-            if (fbUser) {
-                const existingUser = useAuthStore.getState().user;
-                // ⚠️  IMPORTANT: Never set role here. Role comes exclusively from the
-                // backend DB (set during /auth/sync). Only merge Firebase identity fields.
-                setUser({
-                    ...existingUser,
-                    id: existingUser?.id && existingUser.id !== fbUser.uid ? existingUser.id : fbUser.uid,
-                    firebaseUid: fbUser.uid,
-                    email: fbUser.email || existingUser?.email || "",
-                    name: fbUser.displayName || existingUser?.name || "User",
-                    profileUrl: fbUser.photoURL || existingUser?.profileUrl || null,
-                    // role is intentionally NOT set here — preserve whatever the DB returned
-                } as any);
-                setInitialized(true);
+        getFirebaseAuth()
+            .then((fbAuth) => {
+                if (isCancelled) return;
+
+                // 1. Listen for Auth State changes
+                unsubscribeAuth = onAuthStateChanged(fbAuth, (fbUser) => {
+                    console.error("[AuthGuard] Firebase Auth status received. User:", !!fbUser);
+                    setIsFirebaseChecked(true);
+
+                    if (fbUser) {
+                        const existingUser = useAuthStore.getState().user;
+                        // ⚠️  IMPORTANT: Never set role here. Role comes exclusively from the
+                        // backend DB (set during /auth/sync). Only merge Firebase identity fields.
+                        setUser({
+                            ...existingUser,
+                            id: existingUser?.id && existingUser.id !== fbUser.uid ? existingUser.id : fbUser.uid,
+                            firebaseUid: fbUser.uid,
+                            email: fbUser.email || existingUser?.email || "",
+                            name: fbUser.displayName || existingUser?.name || "User",
+                            profileUrl: fbUser.photoURL || existingUser?.profileUrl || null,
+                            // role is intentionally NOT set here — preserve whatever the DB returned
+                        } as any);
+                        setInitialized(true);
+                        setIsInternalLoading(false);
+                    } else {
+                        console.warn("[AuthGuard] No active Firebase session on this origin.");
+                        // Note: We don't call logout() here because we support cross-origin synced tokens
+                    }
+                });
+
+                // 2. Refresh Token Listener
+                unsubscribeToken = onIdTokenChanged(fbAuth, async (fbUser) => {
+                    if (fbUser) {
+                        const token = await fbUser.getIdToken();
+                        setFirebaseToken(token);
+                    }
+                });
+
+                // 3. Redirection & Loading Logic
+                checkAuth = setTimeout(() => {
+                    const currentToken = useAuthStore.getState().firebaseToken;
+                    const currentUser = useAuthStore.getState().user;
+
+                    console.error("[AuthGuard] Security Check Status:", {
+                        firebaseChecked: isFirebaseChecked,
+                        validStoreToken: !!currentToken,
+                        fbUserSession: !!fbAuth.currentUser
+                    });
+
+                    // If Firebase checked and found nothing, but we DO have a synced token/user...
+                    // We allow it! This is the cross-origin bridge.
+                    if (isFirebaseChecked && !fbAuth.currentUser && currentToken && currentUser) {
+                        ("[AuthGuard] Using synced session token.");
+                        setInitialized(true);
+                        setIsInternalLoading(false);
+                        return;
+                    }
+
+                    // ONLY redirect if we have absolutely no session even after Firebase checked
+                    if (isFirebaseChecked && !fbAuth.currentUser && !currentToken) {
+                        console.error("[AuthGuard] No session found anywhere. Redirecting to login...");
+                        const redirectParam = typeof window !== "undefined" ? `?redirect=${encodeURIComponent(window.location.href)}` : "";
+                        window.location.href = `${LOGIN_URL}${redirectParam}`;
+                        return;
+                    }
+
+                    // No data at all and not checking anymore
+                    if (!isFirebaseChecked && !currentToken && !currentUser) {
+                        console.error("[AuthGuard] No local or remote session. Redirecting...");
+                        const redirectParam = typeof window !== "undefined" ? `?redirect=${encodeURIComponent(window.location.href)}` : "";
+                        window.location.href = `${LOGIN_URL}${redirectParam}`;
+                        return;
+                    }
+
+                    // Success Case (Firebase Logged In)
+                    if (isFirebaseChecked && fbAuth.currentUser) {
+                        setIsInternalLoading(false);
+                        setInitialized(true);
+                    }
+
+                }, 1500);
+            })
+            .catch((err) => {
+                console.error("[AuthGuard] Failed to initialize Firebase Auth:", err);
+                setIsFirebaseChecked(true);
                 setIsInternalLoading(false);
-            } else {
-                console.warn("[AuthGuard] No active Firebase session on this origin.");
-                // Note: We don't call logout() here because we support cross-origin synced tokens
-            }
-        });
-
-        // 2. Refresh Token Listener
-        const unsubscribeToken = onIdTokenChanged(auth, async (fbUser) => {
-            if (fbUser) {
-                const token = await fbUser.getIdToken();
-                setFirebaseToken(token);
-            }
-        });
-
-        // 3. Redirection & Loading Logic
-        const checkAuth = setTimeout(() => {
-            const currentToken = useAuthStore.getState().firebaseToken;
-            const currentUser = useAuthStore.getState().user;
-
-            console.error("[AuthGuard] Security Check Status:", {
-                firebaseChecked: isFirebaseChecked,
-                validStoreToken: !!currentToken,
-                fbUserSession: !!auth.currentUser
             });
 
-            // If Firebase checked and found nothing, but we DO have a synced token/user...
-            // We allow it! This is the cross-origin bridge.
-            if (isFirebaseChecked && !auth.currentUser && currentToken && currentUser) {
-                ("[AuthGuard] Using synced session token.");
-                setInitialized(true);
-                setIsInternalLoading(false);
-                return;
-            }
-
-            // ONLY redirect if we have absolutely no session even after Firebase checked
-            if (isFirebaseChecked && !auth.currentUser && !currentToken) {
-                console.error("[AuthGuard] No session found anywhere. Redirecting to login...");
-                const redirectParam = typeof window !== "undefined" ? `?redirect=${encodeURIComponent(window.location.href)}` : "";
-                window.location.href = `${LOGIN_URL}${redirectParam}`;
-                return;
-            }
-
-            // No data at all and not checking anymore
-            if (!isFirebaseChecked && !currentToken && !currentUser) {
-                console.error("[AuthGuard] No local or remote session. Redirecting...");
-                const redirectParam = typeof window !== "undefined" ? `?redirect=${encodeURIComponent(window.location.href)}` : "";
-                window.location.href = `${LOGIN_URL}${redirectParam}`;
-                return;
-            }
-
-            // Success Case (Firebase Logged In)
-            if (isFirebaseChecked && auth.currentUser) {
-                setIsInternalLoading(false);
-                setInitialized(true);
-            }
-
-        }, 1500);
-
         return () => {
-            unsubscribeAuth();
-            unsubscribeToken();
-            clearTimeout(checkAuth);
+            isCancelled = true;
+            if (unsubscribeAuth) unsubscribeAuth();
+            if (unsubscribeToken) unsubscribeToken();
+            if (checkAuth) clearTimeout(checkAuth);
         };
     }, [isHydrated, isFirebaseChecked, setUser, setFirebaseToken, setInitialized, logout]);
 

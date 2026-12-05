@@ -20,6 +20,7 @@ import { HealthModule } from "./common/health/health.module";
 import { MonitoringModule } from "./common/monitoring/monitoring.module";
 import { ContactModule } from "./modules/contact/contact.module";
 import { BlogsModule } from "./modules/blogs/blogs.module";
+import { UploadModule } from "./modules/upload/upload.module";
 
 @Module({
   imports: [
@@ -51,6 +52,7 @@ import { BlogsModule } from "./modules/blogs/blogs.module";
     HealthModule,
     ContactModule,
     BlogsModule,
+    UploadModule,
   ],
   controllers: [],
   providers: [

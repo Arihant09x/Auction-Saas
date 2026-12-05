@@ -7,7 +7,7 @@ import { User2, LogOut, Menu, X, LogIn } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAuthStore } from "../../store/auth.store";
 import { signOut } from "firebase/auth";
-import { auth } from "../../lib/firebase";
+import { getFirebaseAuth } from "../../lib/firebase";
 import { toast } from "sonner";
 
 const MAIN_WEBSITE_URL = process.env.NEXT_PUBLIC_WEB_URL || "http://localhost:3001";
@@ -70,9 +70,8 @@ export function Navbar() {
         }
 
         try {
-            if (auth && typeof auth.signOut === "function") {
-                await signOut(auth);
-            }
+            const fbAuth = await getFirebaseAuth();
+            await signOut(fbAuth);
         } catch (err) {
             console.error("Firebase signout error:", err);
         }
