@@ -103,7 +103,7 @@ export default function PaymentPage() {
 
     // Real Data Hooks
     const { data: auction, isLoading: isAuctionLoading, refetch: refetchAuction, isError: isAuctionError } = useAuctionDetails(auctionId);
-    const { createOrder, verifyPayment, createTestOrder, verifyTestPayment, isProcessing, setIsProcessing } = usePayment(auctionId);
+    const { createOrder, verifyPayment, isProcessing, setIsProcessing } = usePayment(auctionId);
     const { user } = useAuthStore();
 
     const [view, setView] = useState<"PRICING" | "SUCCESS" | "FAILURE">("PRICING");
@@ -160,63 +160,6 @@ export default function PaymentPage() {
         }
         return false;
     }, [refetchAuction]);
-
-    const handleTestPayment = useCallback(async () => {
-        if (isProcessing) return;
-        setIsProcessing(true);
-        setProcessingPlanKey("TEST_1RS");
-        try {
-            const orderData = await createTestOrder();
-            if (!orderData) {
-                setIsProcessing(false);
-                setProcessingPlanKey(null);
-                return;
-            }
-
-            const options = {
-                key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || orderData.key_id,
-                amount: orderData.amount,
-                currency: orderData.currency,
-                description: "Live Gateway Verification (₹1 Test)",
-                order_id: orderData.orderId,
-                handler: async function (response: any) {
-                    toast.loading("Verifying ₹1 test payment...", { id: "payment-test-verify" });
-                    const verifyResult = await verifyTestPayment(response);
-                    if (verifyResult.success) {
-                        toast.success("₹1 Live Test Payment Verified! Webhook & AuditLog ready.", { id: "payment-test-verify" });
-                    } else {
-                        toast.error(verifyResult.message || "₹1 test verification failed", { id: "payment-test-verify" });
-                    }
-                    setIsProcessing(false);
-                    setProcessingPlanKey(null);
-                },
-                modal: {
-                    ondismiss: () => {
-                        setIsProcessing(false);
-                        setProcessingPlanKey(null);
-                    },
-                },
-                prefill: {
-                    name: user?.name || "Auction Organizer",
-                    email: user?.email || undefined,
-                    contact: (user as any)?.mobile || undefined,
-                },
-                theme: { color: "#012972" },
-            };
-
-            const rzp = new window.Razorpay(options);
-            rzp.on("payment.failed", (res: any) => {
-                toast.error(res?.error?.description || "₹1 test payment failed", { id: "payment-test-verify" });
-                setIsProcessing(false);
-                setProcessingPlanKey(null);
-            });
-            rzp.open();
-        } catch (err: any) {
-            toast.error(err?.message || "Could not start ₹1 test payment");
-            setIsProcessing(false);
-            setProcessingPlanKey(null);
-        }
-    }, [isProcessing, createTestOrder, verifyTestPayment, user, setIsProcessing]);
 
     const handleUpgrade = useCallback(async (tierKey: string) => {
         // Throttle: prevent rapid clicks
@@ -553,25 +496,6 @@ export default function PaymentPage() {
                     <span className="w-1.5 h-1.5 rounded-full bg-gray-300 flex items-center text-center justify-center mt-1.5 shrink-0" ></span>
                     <p className="pt-0.5">Payments are processed securely via Razorpay. We do not store your payment information.</p>
                 </div>
-
-            {/* Live ₹1 Gateway Test Card */}
-            <div className="mt-6 mb-4 p-4 rounded-xl border border-dashed border-[#012972]/30 bg-blue-50/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                <div>
-                    <h4 className="text-sm font-bold text-[#012972]">Verify Live Razorpay Architecture (₹1 Test)</h4>
-                    <p className="text-xs text-gray-600">
-                        Creates a real ₹1 order to test live keys, signature verification, SMS/email receipts, and webhooks without changing your auction plan.
-                    </p>
-                </div>
-                <button
-                    type="button"
-                    onClick={handleTestPayment}
-                    disabled={isProcessing}
-                    className="shrink-0 px-4 py-2 rounded-lg bg-[#012972] hover:bg-[#0d44b5] text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2"
-                >
-                    {processingPlanKey === "TEST_1RS" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    Pay ₹1 (Test Live)
-                </button>
-            </div>
                 <div className="flex items-center gap-3 shrink-0">
                     <button
                         onClick={() => setActivePolicy("cancellation")}

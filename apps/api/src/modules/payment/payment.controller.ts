@@ -56,41 +56,6 @@ export class PaymentController {
     );
   }
 
-  // Step 2b: ₹1 Live Test Order (for verifying live Razorpay keys & webhook in production without altering planTier)
-  @Throttle({ default: { limit: 10, ttl: 60000 } })
-  @Post("create-test-order")
-  @UseGuards(AuthGuard("firebase-jwt"))
-  createTestOrder(
-    @Request() req: any,
-    @Body() body: { auctionId: string }
-  ) {
-    return this.paymentService.createTestOrder(
-      req.user.id,
-      req.user.role,
-      body.auctionId
-    );
-  }
-
-  @Throttle({ default: { limit: 10, ttl: 60000 } })
-  @Post("verify-test")
-  @UseGuards(AuthGuard("firebase-jwt"))
-  verifyTestPayment(
-    @Request() req: any,
-    @Body()
-    body: {
-      razorpayOrderId: string;
-      razorpayPaymentId: string;
-      razorpaySignature: string;
-      auctionId: string;
-    }
-  ) {
-    return this.paymentService.verifyTestPayment(
-      req.user.id,
-      req.user.role,
-      body
-    );
-  }
-
   // Step 3: Public Razorpay Webhook endpoint (bypasses Firebase Auth; verified via HMAC signature on rawBody)
   @SkipThrottle()
   @Post("webhook")
