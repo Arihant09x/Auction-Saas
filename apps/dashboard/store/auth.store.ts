@@ -35,8 +35,15 @@ const syncToCookie = (user: any, token: string | null) => {
 
 // ─── State Shape ────────────────────────────────────────────────────────────
 
+export type AuthUser = User & {
+    mobile?: string | null;
+    city?: string | null;
+    profileUrl?: string | null;
+    photoURL?: string | null;
+};
+
 interface AuthState {
-    user: User | null;
+    user: AuthUser | null;
     firebaseToken: string | null;
     isLoading: boolean;
     isAuthenticated: boolean;
@@ -44,7 +51,7 @@ interface AuthState {
     isHydrated: boolean;
 
     // Actions
-    setUser: (user: User | null) => void;
+    setUser: (user: AuthUser | null) => void;
     setFirebaseToken: (token: string | null) => void;
     setLoading: (loading: boolean) => void;
     setInitialized: (initialized: boolean) => void;
