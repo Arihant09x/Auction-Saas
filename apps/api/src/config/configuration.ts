@@ -28,6 +28,7 @@ export default () => ({
   razorpay: {
     key_id: cleanEnvString(process.env.RAZORPAY_KEY_ID),
     key_secret: cleanEnvString(process.env.RAZORPAY_KEY_SECRET),
+    webhook_secret: cleanEnvString(process.env.RAZORPAY_WEBHOOK_SECRET),
   },
   // ── Observability (opt-in; no-op if blank) ────────────────────────────
   sentry: {

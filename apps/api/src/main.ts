@@ -132,7 +132,7 @@ async function bootstrap() {
     admin.initializeApp();
   }
 
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { rawBody: true });
 
   app.use(
     json({

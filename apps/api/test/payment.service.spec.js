@@ -6,6 +6,7 @@ const { PaymentService } = require("../dist/modules/payment/payment.service.js")
 // Mock Config & Prisma
 function createMockPrisma() {
   const auctions = new Map();
+  const auditLogs = [];
 
   return {
     prisma: {
@@ -37,11 +38,18 @@ function createMockPrisma() {
               return updated;
             },
           },
+          auditLog: {
+            create: async ({ data }) => {
+              auditLogs.push(data);
+              return data;
+            },
+          },
         });
       },
     },
     _setAuction: (id, data) => auctions.set(id, data),
     _getAuction: (id) => auctions.get(id),
+    _getAuditLogs: () => auditLogs,
   };
 }
 
@@ -512,6 +520,140 @@ test("Payment Hardening Test Suite", async (t) => {
 
     const order = await service.createOrder("user-1", "USER", "auc-quote-1", "STANDARD");
     assert.equal(order.key_id, "rzp_test_TkbOvMnnEzPIq3", "key_id must not contain literal quotes");
+  });
+
+  await t.test("15. createOrder binds razorpayOrderId to Auction and sets expectedAmountPaise in notes", async () => {
+    const mockPrisma = createMockPrisma();
+    mockPrisma._setAuction("auc-bind-1", {
+      id: "auc-bind-1",
+      organizerId: "user-1",
+      planTier: "FREE",
+      isPaid: false,
+    });
+
+    process.env.RAZORPAY_KEY_ID = "rzp_test_123";
+    process.env.RAZORPAY_KEY_SECRET = "test_secret_123";
+
+    let capturedNotes = null;
+    const service = new PaymentService(mockConfigService, mockPrisma);
+    service.razorpay = {
+      orders: {
+        create: async (opts) => {
+          capturedNotes = opts.notes;
+          return { id: "order_bound_999", amount: opts.amount, currency: opts.currency };
+        },
+      },
+    };
+
+    const order = await service.createOrder("user-1", "USER", "auc-bind-1", "BASIC");
+    assert.equal(order.orderId, "order_bound_999");
+    assert.equal(capturedNotes.expectedAmountPaise, "104900");
+    assert.equal(capturedNotes.auctionId, "auc-bind-1");
+    assert.equal(capturedNotes.targetPlan, "BASIC");
+    assert.equal(mockPrisma._getAuction("auc-bind-1").razorpayOrderId, "order_bound_999");
+  });
+
+  await t.test("16. verifyPayment rejects cross-auction order replay when razorpayOrderId mismatches", async () => {
+    const mockPrisma = createMockPrisma();
+    mockPrisma._setAuction("auc-replay-1", {
+      id: "auc-replay-1",
+      organizerId: "user-1",
+      planTier: "FREE",
+      isPaid: false,
+      razorpayOrderId: "order_legit_111",
+    });
+
+    process.env.RAZORPAY_KEY_SECRET = "test_secret_123";
+    const service = new PaymentService(mockConfigService, mockPrisma);
+    const foreignOrderId = "order_foreign_222";
+    const paymentId = "pay_foreign_222";
+    const sig = crypto.createHmac("sha256", "test_secret_123").update(`${foreignOrderId}|${paymentId}`).digest("hex");
+
+    await assert.rejects(
+      () =>
+        service.verifyPayment("user-1", "USER", {
+          auctionId: "auc-replay-1",
+          razorpayOrderId: foreignOrderId,
+          razorpayPaymentId: paymentId,
+          razorpaySignature: sig,
+          targetPlan: "STANDARD",
+        }),
+      { name: "BadRequestException", message: "Order ID does not match this auction" },
+    );
+  });
+
+  await t.test("17. processWebhook validates orderId and amount, and records AuditLog transition", async () => {
+    const mockPrisma = createMockPrisma();
+    mockPrisma._setAuction("auc-audit-1", {
+      id: "auc-audit-1",
+      organizerId: "user-1",
+      planTier: "BASIC",
+      isPaid: true,
+      razorpayOrderId: "order_audit_555",
+      razorpayPaymentId: "pay_old_001",
+    });
+
+    process.env.RAZORPAY_WEBHOOK_SECRET = "test_webhook_secret_123";
+    const service = new PaymentService(mockConfigService, mockPrisma);
+
+    // Amount mismatch should fail
+    const badAmountPayload = {
+      event: "payment.captured",
+      payload: {
+        payment: {
+          entity: {
+            id: "pay_audit_555",
+            order_id: "order_audit_555",
+            amount: 100, // tampered
+            notes: {
+              auctionId: "auc-audit-1",
+              targetPlan: "STANDARD",
+              expectedAmountPaise: "70000",
+            },
+          },
+        },
+      },
+    };
+    const badRaw = JSON.stringify(badAmountPayload);
+    const badSig = crypto.createHmac("sha256", "test_webhook_secret_123").update(badRaw).digest("hex");
+
+    await assert.rejects(
+      () => service.processWebhook(badSig, badRaw, badAmountPayload),
+      { name: "BadRequestException", message: "Webhook payment amount mismatch" },
+    );
+
+    // Valid webhook should upgrade & write AuditLog
+    const goodPayload = {
+      event: "payment.captured",
+      payload: {
+        payment: {
+          entity: {
+            id: "pay_audit_555",
+            order_id: "order_audit_555",
+            amount: 70000,
+            notes: {
+              auctionId: "auc-audit-1",
+              targetPlan: "STANDARD",
+              userId: "user-1",
+              expectedAmountPaise: "70000",
+            },
+          },
+        },
+      },
+    };
+    const goodRaw = JSON.stringify(goodPayload);
+    const goodSig = crypto.createHmac("sha256", "test_webhook_secret_123").update(goodRaw).digest("hex");
+
+    const res = await service.processWebhook(goodSig, goodRaw, goodPayload);
+    assert.equal(res.status, "success");
+
+    const logs = mockPrisma._getAuditLogs();
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0].action, "PAYMENT_UPGRADE_WEBHOOK");
+    assert.equal(logs[0].previousValue.planTier, "BASIC");
+    assert.equal(logs[0].previousValue.razorpayPaymentId, "pay_old_001");
+    assert.equal(logs[0].newValue.planTier, "STANDARD");
+    assert.equal(logs[0].newValue.razorpayPaymentId, "pay_audit_555");
   });
 });
 

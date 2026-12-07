@@ -101,6 +101,13 @@ function AuthSyncContent() {
                 const destination = (safeNextParam && !GENERIC_DEFAULTS.has(safeNextParam))
                     ? safeNextParam
                     : roleDefault;
+
+                if (userData && (!userData.mobile || !userData.city)) {
+                    const nextQuery = destination !== roleDefault ? `?next=${encodeURIComponent(destination)}` : "";
+                    router.replace(`/complete-profile${nextQuery}`);
+                    return;
+                }
+
                 router.replace(destination);
             })
             .catch(err => {

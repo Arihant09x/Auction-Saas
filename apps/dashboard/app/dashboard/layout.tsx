@@ -8,6 +8,7 @@ import { AuthGuard } from "../../components/auth/AuthGuard";
 import { Menu, Monitor } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
+import { useAuthStore } from "../../store/auth.store";
 
 export default function DashboardLayout({
     children,
@@ -19,6 +20,13 @@ export default function DashboardLayout({
     const [windowWidth, setWindowWidth] = useState(0);
     const pathname = usePathname();
     const router = useRouter();
+    const { user, isHydrated } = useAuthStore();
+
+    useEffect(() => {
+        if (isHydrated && user && (!user.mobile || !user.city)) {
+            router.replace("/complete-profile");
+        }
+    }, [isHydrated, user, router]);
 
     const isDesktop = windowWidth >= 1024;
 

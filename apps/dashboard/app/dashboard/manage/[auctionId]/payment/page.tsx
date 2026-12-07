@@ -8,6 +8,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import Script from "next/script";
 import { useAuctionDetails } from "../../../../../hooks/useManageAuction";
 import { usePayment } from "../../../../../hooks/usePayment";
+import { useAuthStore } from "../../../../../store/auth.store";
 import { PageSkeleton } from "../../../../../components/ui/PageSkeleton";
 import { posthog } from "../../../../../lib/posthog";
 import {
@@ -102,7 +103,8 @@ export default function PaymentPage() {
 
     // Real Data Hooks
     const { data: auction, isLoading: isAuctionLoading, refetch: refetchAuction, isError: isAuctionError } = useAuctionDetails(auctionId);
-    const { createOrder, verifyPayment, isProcessing, setIsProcessing } = usePayment(auctionId);
+    const { createOrder, verifyPayment, createTestOrder, verifyTestPayment, isProcessing, setIsProcessing } = usePayment(auctionId);
+    const { user } = useAuthStore();
 
     const [view, setView] = useState<"PRICING" | "SUCCESS" | "FAILURE">("PRICING");
     const [errorMsg, setErrorMsg] = useState("");
@@ -140,6 +142,82 @@ export default function PaymentPage() {
         return Math.max(0, targetOriginalPrice - currentOriginalPrice);
     };
 
+    const pollForWebhookUpgrade = useCallback(async (tierKey: string, amountPaise: number, orderId: string): Promise<boolean> => {
+        for (let attempt = 0; attempt < 3; attempt++) {
+            await new Promise((resolve) => setTimeout(resolve, 2500));
+            const res = await refetchAuction();
+            const updated = res?.data;
+            if (updated?.isPaid && updated?.planTier === tierKey) {
+                toast.success("Payment confirmed! Your plan has been upgraded.", { id: "payment-verify" });
+                setSuccessData({
+                    plan: tierKey,
+                    amount: amountPaise / 100,
+                    orderId,
+                });
+                setView("SUCCESS");
+                return true;
+            }
+        }
+        return false;
+    }, [refetchAuction]);
+
+    const handleTestPayment = useCallback(async () => {
+        if (isProcessing) return;
+        setIsProcessing(true);
+        setProcessingPlanKey("TEST_1RS");
+        try {
+            const orderData = await createTestOrder();
+            if (!orderData) {
+                setIsProcessing(false);
+                setProcessingPlanKey(null);
+                return;
+            }
+
+            const options = {
+                key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || orderData.key_id,
+                amount: orderData.amount,
+                currency: orderData.currency,
+                description: "Live Gateway Verification (₹1 Test)",
+                order_id: orderData.orderId,
+                handler: async function (response: any) {
+                    toast.loading("Verifying ₹1 test payment...", { id: "payment-test-verify" });
+                    const verifyResult = await verifyTestPayment(response);
+                    if (verifyResult.success) {
+                        toast.success("₹1 Live Test Payment Verified! Webhook & AuditLog ready.", { id: "payment-test-verify" });
+                    } else {
+                        toast.error(verifyResult.message || "₹1 test verification failed", { id: "payment-test-verify" });
+                    }
+                    setIsProcessing(false);
+                    setProcessingPlanKey(null);
+                },
+                modal: {
+                    ondismiss: () => {
+                        setIsProcessing(false);
+                        setProcessingPlanKey(null);
+                    },
+                },
+                prefill: {
+                    name: user?.name || "Auction Organizer",
+                    email: user?.email || undefined,
+                    contact: (user as any)?.mobile || undefined,
+                },
+                theme: { color: "#012972" },
+            };
+
+            const rzp = new window.Razorpay(options);
+            rzp.on("payment.failed", (res: any) => {
+                toast.error(res?.error?.description || "₹1 test payment failed", { id: "payment-test-verify" });
+                setIsProcessing(false);
+                setProcessingPlanKey(null);
+            });
+            rzp.open();
+        } catch (err: any) {
+            toast.error(err?.message || "Could not start ₹1 test payment");
+            setIsProcessing(false);
+            setProcessingPlanKey(null);
+        }
+    }, [isProcessing, createTestOrder, verifyTestPayment, user, setIsProcessing]);
+
     const handleUpgrade = useCallback(async (tierKey: string) => {
         // Throttle: prevent rapid clicks
         const now = Date.now();
@@ -169,10 +247,10 @@ export default function PaymentPage() {
             });
 
             const options = {
-                key: orderData.key_id,
+                key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || orderData.key_id,
                 amount: orderData.amount,
                 currency: orderData.currency,
-                name: "Cricket Auction SaaS",
+                // name: "Cricket Auction SaaS",
                 description: `Upgrade to ${tierKey} Plan`,
                 order_id: orderData.orderId,
                 handler: async function (response: any) {
@@ -195,14 +273,18 @@ export default function PaymentPage() {
                         setView("SUCCESS");
                         refetchAuction();
                     } else {
-                        posthog.capture("payment_verification_failed", {
-                            auction_id: auctionId,
-                            plan: tierKey,
-                            error_category: verifyResult.message || "verification_failed",
-                        });
-                        toast.error("Verification failed.", { id: "payment-verify" });
-                        setErrorMsg(verifyResult.message || "We could not verify your payment with the backend. Please contact support if your amount was deducted.");
-                        setView("FAILURE");
+                        // Network drop fallback: poll auction endpoint briefly in case webhook already fulfilled the upgrade
+                        const recoveredByWebhook = await pollForWebhookUpgrade(tierKey, orderData.amount, orderData.orderId);
+                        if (!recoveredByWebhook) {
+                            posthog.capture("payment_verification_failed", {
+                                auction_id: auctionId,
+                                plan: tierKey,
+                                error_category: verifyResult.message || "verification_failed",
+                            });
+                            toast.error("Verification failed.", { id: "payment-verify" });
+                            setErrorMsg(verifyResult.message || "We could not verify your payment with the backend. Please contact support if your amount was deducted.");
+                            setView("FAILURE");
+                        }
                     }
                     setIsProcessing(false);
                     setProcessingPlanKey(null);
@@ -211,10 +293,14 @@ export default function PaymentPage() {
                     ondismiss: () => {
                         setIsProcessing(false);
                         setProcessingPlanKey(null);
+                        // Check in background if webhook already captured the payment before dismissal
+                        void pollForWebhookUpgrade(tierKey, orderData.amount, orderData.orderId);
                     }
                 },
                 prefill: {
-                    name: "Auction Organizer",
+                    name: user?.name || "Auction Organizer",
+                    email: user?.email || undefined,
+                    contact: (user as any)?.mobile || undefined,
                 },
                 theme: { color: "#012972" },
             };
@@ -242,7 +328,7 @@ export default function PaymentPage() {
             setIsProcessing(false);
             setProcessingPlanKey(null);
         }
-    }, [createOrder, verifyPayment, auction?.isPaid, currentPrice]);
+    }, [createOrder, verifyPayment, auction?.isPaid, currentPrice, pollForWebhookUpgrade, user, auctionId, refetchAuction]);
 
     const hasTriggeredUpgrade = useRef(false);
 
@@ -467,6 +553,25 @@ export default function PaymentPage() {
                     <span className="w-1.5 h-1.5 rounded-full bg-gray-300 flex items-center text-center justify-center mt-1.5 shrink-0" ></span>
                     <p className="pt-0.5">Payments are processed securely via Razorpay. We do not store your payment information.</p>
                 </div>
+
+            {/* Live ₹1 Gateway Test Card */}
+            <div className="mt-6 mb-4 p-4 rounded-xl border border-dashed border-[#012972]/30 bg-blue-50/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                <div>
+                    <h4 className="text-sm font-bold text-[#012972]">Verify Live Razorpay Architecture (₹1 Test)</h4>
+                    <p className="text-xs text-gray-600">
+                        Creates a real ₹1 order to test live keys, signature verification, SMS/email receipts, and webhooks without changing your auction plan.
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    onClick={handleTestPayment}
+                    disabled={isProcessing}
+                    className="shrink-0 px-4 py-2 rounded-lg bg-[#012972] hover:bg-[#0d44b5] text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2"
+                >
+                    {processingPlanKey === "TEST_1RS" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    Pay ₹1 (Test Live)
+                </button>
+            </div>
                 <div className="flex items-center gap-3 shrink-0">
                     <button
                         onClick={() => setActivePolicy("cancellation")}

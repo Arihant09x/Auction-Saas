@@ -21,6 +21,7 @@ import { MonitoringModule } from "./common/monitoring/monitoring.module";
 import { ContactModule } from "./modules/contact/contact.module";
 import { BlogsModule } from "./modules/blogs/blogs.module";
 import { UploadModule } from "./modules/upload/upload.module";
+import { UserModule } from "./modules/user/user.module";
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { UploadModule } from "./modules/upload/upload.module";
     ContactModule,
     BlogsModule,
     UploadModule,
+    UserModule,
   ],
   controllers: [],
   providers: [
