@@ -133,3 +133,8 @@ Learn more about the power of Turborepo:
 - [Filtering](https://turborepo.com/docs/crafting-your-repository/running-tasks#using-filters)
 - [Configuration Options](https://turborepo.com/docs/reference/configuration)
 - [CLI Usage](https://turborepo.com/docs/reference/command-line-reference)
+
+## Auction11 Documentation
+
+- [PostHog Analytics Setup & Event Taxonomy](docs/posthog-setup-guide.md)
+- [AWS Lightsail Deployment Guide](aws_lightsail_deployment_guide.md)

@@ -48,6 +48,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/admin/organizers", label: "Organizers", icon: Building2, roles: ["SUPER_ADMIN", "ADMIN", "SUPPORT"] },
   { href: "/admin/payments", label: "Payments", icon: DollarSign, roles: ["SUPER_ADMIN", "ADMIN", "ANALYST"] },
   { href: "/admin/audit", label: "Audit Log", icon: ShieldCheck, roles: ["SUPER_ADMIN", "ADMIN"] },
+  { href: "/admin/security", label: "Security & Traffic", icon: ShieldAlert, roles: ["SUPER_ADMIN", "ADMIN"] },
   { href: "/admin/settings", label: "Settings", icon: Settings, roles: ["ADMIN", "SUPER_ADMIN"] },
 ];
 
@@ -68,13 +69,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       return;
     }
 
-    // Fast-path: Zustand already has role
-    if (userRole) {
-      setIsAuthorized(ADMIN_ROLES.has(userRole));
-      return;
-    }
-
-    // Fallback: verify via backend
+    // Always verify role with backend API (never trust localStorage alone for admin access)
     const verify = async () => {
       try {
         const backendUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3000";

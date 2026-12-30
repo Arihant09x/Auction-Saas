@@ -10,6 +10,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import Redis from "ioredis";
 import { REDIS_CLIENT } from "../../redis/redis.provider";
 import { UpdatePlayerDto } from "./dto/update-player.dto";
+import { BulkUpdatePlayersDto } from "./dto/bulk-update-players.dto";
 import * as XLSX from "xlsx";
 import { Multer } from "multer";
 import { isAdminOrOwner, validateAuctionAccess } from "../../common/helpers/ownership.helper";
@@ -98,6 +99,88 @@ export class PlayerService {
 
     await this.redis.del(`auction:${dto.auctionId}:settings`, `auction:${dto.auctionId}:snapshot`);
     return player;
+  }
+
+  async bulkUpdate(userId: string, userRole: string, dto: BulkUpdatePlayersDto) {
+    const auction = await this.prisma.prisma.auction.findUnique({
+      where: { id: dto.auctionId },
+      select: { id: true, organizerId: true },
+    });
+
+    if (!auction) throw new NotFoundException("Auction not found");
+    if (!isAdminOrOwner(auction.organizerId, userId, userRole)) {
+      throw new ForbiddenException("You do not own this auction");
+    }
+
+    if (dto.categoryId === undefined && dto.role === undefined) {
+      throw new BadRequestException("Select at least one field (Category or Role) to update");
+    }
+
+    let resolvedCategory: { id: string; name: string; color: string | null } | null = null;
+    if (dto.categoryId !== undefined && dto.categoryId !== null && dto.categoryId !== "") {
+      const cat = await this.prisma.prisma.category.findFirst({
+        where: { id: dto.categoryId, auctionId: dto.auctionId },
+        select: { id: true, name: true, color: true },
+      });
+      if (!cat) {
+        throw new BadRequestException("Selected category does not belong to this auction");
+      }
+      resolvedCategory = cat;
+    }
+
+    const updateData: Record<string, any> = {};
+    if (dto.categoryId !== undefined) {
+      updateData.categoryId = dto.categoryId || null;
+    }
+    if (dto.role !== undefined) {
+      updateData.role = dto.role;
+    }
+
+    const result = await this.prisma.prisma.player.updateMany({
+      where: {
+        id: { in: dto.playerIds },
+        auctionId: dto.auctionId,
+      },
+      data: updateData,
+    });
+
+    // Invalidate snapshot/settings cache and update live Redis unsold_pool if present
+    const baseKey = `auction:${dto.auctionId}`;
+    await this.redis.del(`${baseKey}:settings`, `${baseKey}:snapshot`);
+
+    try {
+      const poolKey = `${baseKey}:unsold_pool`;
+      const rawPool = await this.redis.lrange(poolKey, 0, -1);
+      if (rawPool.length > 0) {
+        const idSet = new Set(dto.playerIds);
+        const updatedPool = rawPool.map((raw) => {
+          try {
+            const p = JSON.parse(raw);
+            if (!idSet.has(p.id)) return raw;
+            if (dto.categoryId !== undefined) {
+              p.categoryId = dto.categoryId || null;
+              p.category = resolvedCategory;
+            }
+            if (dto.role !== undefined) {
+              p.role = dto.role;
+            }
+            return JSON.stringify(p);
+          } catch {
+            return raw;
+          }
+        });
+        await this.redis.del(poolKey);
+        await this.redis.rpush(poolKey, ...updatedPool);
+        await this.redis.expire(poolKey, 24 * 3600);
+      }
+    } catch {
+      // Redis pool update is best-effort; snapshot was invalidated
+    }
+
+    return {
+      updatedCount: result.count,
+      message: `Updated ${result.count} player(s) successfully`,
+    };
   }
   async previewBulkUpload(
     userId: string,

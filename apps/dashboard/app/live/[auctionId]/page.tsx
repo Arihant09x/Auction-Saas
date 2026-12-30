@@ -6,9 +6,10 @@ import { toast } from "sonner";
 import { useAuthStore } from "../../../store/auth.store";
 import { io, Socket } from "socket.io-client";
 import { motion, AnimatePresence } from "framer-motion";
-import { Users, LayoutDashboard, Settings, User, Trophy, Play, CheckCircle, XCircle, RotateCcw, AlertTriangle, Menu, Maximize, Monitor, Loader2, Lock, Zap, PartyPopper, Star, Eye, EyeOff, ChevronLeft, ChevronRight } from "lucide-react";
+import { Users, LayoutDashboard, Settings, User, Trophy, Play, CheckCircle, XCircle, RotateCcw, AlertTriangle, Menu, Maximize, Monitor, Loader2, Lock, Zap, PartyPopper, Star, Eye, EyeOff, ChevronLeft, ChevronRight, Pencil, FileDown } from "lucide-react";
 import confetti from "canvas-confetti";
 import { posthog } from "@/lib/posthog";
+import { generateAuctionPdfReport } from "../../../lib/auction-pdf";
 
 const auctionLogo = "/final-1.png";
 
@@ -94,6 +95,18 @@ export default function OrganizerLiveDashboard() {
     const [feedbackRating, setFeedbackRating] = useState(5);
     const [feedbackComment, setFeedbackComment] = useState("");
     const [submittingFeedback, setSubmittingFeedback] = useState(false);
+    const [endWarningData, setEndWarningData] = useState<{
+        message: string;
+        warnings: Array<{ code: string; label: string; count?: number }>;
+    } | null>(null);
+    const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+
+    // Bulk edit states for PLAYERS tab (Category & Role only)
+    const [liveBulkEditMode, setLiveBulkEditMode] = useState(false);
+    const [liveSelectedPlayerIds, setLiveSelectedPlayerIds] = useState<string[]>([]);
+    const [liveBulkCategoryId, setLiveBulkCategoryId] = useState("__NO_CHANGE__");
+    const [liveBulkRole, setLiveBulkRole] = useState("__NO_CHANGE__");
+    const [isLiveBulkUpdating, setIsLiveBulkUpdating] = useState(false);
 
     // Fortune Wheel states
     const [showWheel, setShowWheel] = useState(false);
@@ -247,9 +260,14 @@ export default function OrganizerLiveDashboard() {
         setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
     };
 
-    // Setup Socket
+    // Setup Socket (avoid reconnecting when firebaseToken refreshes on an already-connected socket)
+    const connectedAuctionRef = useRef<string | null>(null);
     useEffect(() => {
         if (!firebaseToken || !auctionId) return;
+        if (socketRef.current && connectedAuctionRef.current === auctionId) {
+            return;
+        }
+        connectedAuctionRef.current = auctionId;
 
         const wsUrl = process.env.NEXT_PUBLIC_WS_URL || "http://localhost:3000";
         const socket = io(`${wsUrl}/live-auction`, {
@@ -536,8 +554,15 @@ export default function OrganizerLiveDashboard() {
         });
 
         socket.on("auction_ended", (data: any) => {
+            if (data?.status && data.status !== "COMPLETED" && data.status !== "ALREADY_COMPLETED") {
+                return;
+            }
             toast.success("Auction has been completed and archived!");
-            router.push(`/dashboard/manage/${auctionId}/details`);
+            if (data?.isFirstAuction) {
+                setShowFeedbackModal(true);
+            } else {
+                router.push(`/dashboard/manage/${auctionId}/details`);
+            }
         });
 
         socket.on("error", (msg: string) => {
@@ -547,7 +572,9 @@ export default function OrganizerLiveDashboard() {
 
         return () => {
             isNavigatingAway.current = true;
+            connectedAuctionRef.current = null;
             socket.disconnect();
+            socketRef.current = null;
             toast.dismiss("socket-disconnect");
         };
 
@@ -584,15 +611,25 @@ export default function OrganizerLiveDashboard() {
 
     const endAuction = (force = false) => {
         if (!socketRef.current) return;
-        socketRef.current.emit("end_auction", { auctionId, force }, (res: any) => {
+        socketRef.current.emit("end_auction", { auctionId, force }, (rawRes: any) => {
+            const res = rawRes?.data ?? rawRes;
             if (res) {
                 if (res.status === "WARNING") {
-                    if (confirm(`${res.message}\nAre you sure you want to FORCE END the auction? This will mark all remaining players as UNSOLD.`)) {
-                        endAuction(true);
+                    const fallbackWarnings = [];
+                    if (res.stats?.upcomingDB > 0) {
+                        fallbackWarnings.push({ code: "UPCOMING_PLAYERS", label: `${res.stats.upcomingDB} player(s) have not been auctioned yet.` });
                     }
+                    if ((res.stats?.unsoldDB || res.stats?.unsoldRedis) > 0) {
+                        fallbackWarnings.push({ code: "UNSOLD_PLAYERS", label: `${Math.max(res.stats?.unsoldDB || 0, res.stats?.unsoldRedis || 0)} player(s) are still UNSOLD.` });
+                    }
+                    setEndWarningData({
+                        message: res.message || "Your auction has pending items before completion.",
+                        warnings: Array.isArray(res.warnings) && res.warnings.length > 0 ? res.warnings : fallbackWarnings,
+                    });
                 } else if (res.status === "BLOCKED") {
                     toast.error(res.message || "Failed to end auction.");
                 } else if (res.status === "COMPLETED") {
+                    setEndWarningData(null);
                     if (res.isFirstAuction) {
                         toast.success("Auction successfully ended!");
                         setShowFeedbackModal(true);
@@ -600,13 +637,58 @@ export default function OrganizerLiveDashboard() {
                         toast.success(res.message || "Auction successfully ended!");
                         router.push(`/dashboard/manage/${auctionId}/details`);
                     }
-                } else if (res.error) {
-                    toast.error(res.error);
+                } else if (rawRes?.error || res.error) {
+                    toast.error(rawRes?.error || res.error);
                 }
             } else {
                 toast.error("Failed to end the auction. Please try again.");
             }
         });
+    };
+
+    const handleLiveBulkUpdate = async () => {
+        if (liveSelectedPlayerIds.length === 0) {
+            toast.error("Select at least one player to update.");
+            return;
+        }
+        if (liveBulkCategoryId === "__NO_CHANGE__" && liveBulkRole === "__NO_CHANGE__") {
+            toast.error("Select a Category or Role to update.");
+            return;
+        }
+        setIsLiveBulkUpdating(true);
+        try {
+            const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3000";
+            const payload: Record<string, any> = {
+                auctionId,
+                playerIds: liveSelectedPlayerIds,
+            };
+            if (liveBulkCategoryId !== "__NO_CHANGE__") {
+                payload.categoryId = liveBulkCategoryId === "__NONE__" ? null : liveBulkCategoryId;
+            }
+            if (liveBulkRole !== "__NO_CHANGE__") {
+                payload.role = liveBulkRole;
+            }
+
+            const res = await fetch(`${apiBase}/player/bulk-update`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${firebaseToken}`,
+                },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data?.message || "Bulk update failed");
+            }
+
+            toast.success(data?.data?.message || data?.message || "Players updated! Refreshing...");
+            window.location.reload();
+        } catch (err: any) {
+            toast.error(err?.message || "Failed to update players");
+        } finally {
+            setIsLiveBulkUpdating(false);
+        }
     };
 
     const handleSubmitFeedback = async () => {
@@ -896,8 +978,86 @@ export default function OrganizerLiveDashboard() {
                                     <option value="U19" className="bg-black">U19</option>
                                     <option value="SENIOR" className="bg-black">Senior</option>
                                 </select>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setLiveBulkEditMode((v) => !v);
+                                        setLiveSelectedPlayerIds([]);
+                                        setLiveBulkCategoryId("__NO_CHANGE__");
+                                        setLiveBulkRole("__NO_CHANGE__");
+                                    }}
+                                    className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase transition-all flex items-center gap-2 cursor-pointer border ${liveBulkEditMode ? "bg-[#FFD500] text-[#012972] border-[#FFD500]" : "bg-white/5 hover:bg-white/10 text-white border-white/10"}`}
+                                >
+                                    <Pencil size={14} />
+                                    {liveBulkEditMode ? "Exit Bulk Edit" : "Bulk Edit"}
+                                </button>
                             </div>
                         </div>
+
+                        {liveBulkEditMode && (
+                            <div className="bg-black/60 border border-[#FFD500]/40 rounded-2xl p-4 flex flex-wrap items-end gap-4 shrink-0 shadow-xl backdrop-blur-md">
+                                <div className="flex items-center gap-2 self-center">
+                                    <span className="text-xs font-black text-[#FFD500] uppercase">
+                                        {liveSelectedPlayerIds.length} Selected
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const visible = (playerFilter === "ALL" ? [...upcoming, ...unsold, ...sold] : playerFilter === "AVAILABLE" ? upcoming : playerFilter === "SOLD" ? sold : unsold)
+                                                .filter((p: any) => selectedCategoryId === "" || (p.categoryId || p.category?.id) === selectedCategoryId);
+                                            setLiveSelectedPlayerIds(visible.map((p: any) => p.id));
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold uppercase cursor-pointer"
+                                    >
+                                        Select All
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setLiveSelectedPlayerIds([])}
+                                        className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-[10px] font-bold uppercase text-white/60 cursor-pointer"
+                                    >
+                                        Clear
+                                    </button>
+                                </div>
+                                <div className="flex-1 min-w-[160px]">
+                                    <label className="block text-[10px] text-white/50 font-bold uppercase mb-1">Category (Allowed)</label>
+                                    <select
+                                        value={liveBulkCategoryId}
+                                        onChange={(e) => setLiveBulkCategoryId(e.target.value)}
+                                        className="w-full bg-black/80 border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white outline-none focus:border-[#FFD500]"
+                                    >
+                                        <option value="__NO_CHANGE__">-- Keep Category --</option>
+                                        <option value="__NONE__">Uncategorized</option>
+                                        {categories.map((c: any) => (
+                                            <option key={c.id} value={c.id}>{c.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div className="flex-1 min-w-[160px]">
+                                    <label className="block text-[10px] text-white/50 font-bold uppercase mb-1">Role (Allowed)</label>
+                                    <select
+                                        value={liveBulkRole}
+                                        onChange={(e) => setLiveBulkRole(e.target.value)}
+                                        className="w-full bg-black/80 border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-white outline-none focus:border-[#FFD500]"
+                                    >
+                                        <option value="__NO_CHANGE__">-- Keep Role --</option>
+                                        <option value="BATSMAN">Batsman</option>
+                                        <option value="BOWLER">Bowler</option>
+                                        <option value="ALL_ROUNDER">All Rounder</option>
+                                        <option value="WICKET_KEEPER">Wicket Keeper</option>
+                                    </select>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={handleLiveBulkUpdate}
+                                    disabled={isLiveBulkUpdating || liveSelectedPlayerIds.length === 0}
+                                    className="px-5 py-2 rounded-xl bg-[#FFD500] hover:bg-yellow-400 text-[#012972] text-xs font-black uppercase cursor-pointer disabled:opacity-50 flex items-center gap-2"
+                                >
+                                    {isLiveBulkUpdating && <Loader2 size={14} className="animate-spin" />}
+                                    Apply &amp; Refresh
+                                </button>
+                            </div>
+                        )}
 
                         {/* Player Cards Area */}
                         <div className="flex-1 overflow-y-auto custom-scrollbar">
@@ -918,8 +1078,23 @@ export default function OrganizerLiveDashboard() {
                                         if (selectedCategoryId !== "" && pCategoryId !== selectedCategoryId) return false;
                                         return true;
                                     });
-                                })().map((p: any) => (
-                                    <div key={p.id} className="bg-white/5 hover:bg-white/10 border border-white/10 hover:border-white/20 rounded-3xl p-5 flex flex-col items-center relative overflow-hidden group transition-all shadow-md cursor-pointer">
+                                })().map((p: any) => {
+                                    const isSelected = liveSelectedPlayerIds.includes(p.id);
+                                    return (
+                                    <div
+                                        key={p.id}
+                                        onClick={liveBulkEditMode ? () => setLiveSelectedPlayerIds((prev) => prev.includes(p.id) ? prev.filter((x) => x !== p.id) : [...prev, p.id]) : undefined}
+                                        className={`bg-white/5 hover:bg-white/10 border rounded-3xl p-5 flex flex-col items-center relative overflow-hidden group transition-all shadow-md cursor-pointer ${isSelected ? "border-[#FFD500] ring-2 ring-[#FFD500]/50" : "border-white/10 hover:border-white/20"}`}
+                                    >
+                                        {liveBulkEditMode && (
+                                            <input
+                                                type="checkbox"
+                                                checked={isSelected}
+                                                onChange={() => setLiveSelectedPlayerIds((prev) => prev.includes(p.id) ? prev.filter((x) => x !== p.id) : [...prev, p.id])}
+                                                onClick={(e) => e.stopPropagation()}
+                                                className="absolute top-3 left-3 w-4 h-4 accent-[#FFD500] cursor-pointer z-10"
+                                            />
+                                        )}
                                         <img src={p.profilePic || "https://cdn-icons-png.flaticon.com/512/149/149071.png"} className="w-20 h-20 rounded-full object-cover mb-4 bg-black/50 border border-white/10 group-hover:border-white/30 transition-colors shadow-inner" alt="Player" />
                                         <h3 className="font-black text-sm uppercase text-center leading-tight truncate w-full px-2" title={p.name}>{p.name}</h3>
                                         <p className="text-[10px] text-white/50 uppercase font-bold mt-1 tracking-wider">{p.role?.replace(/_/g, " ") || "--"}</p>
@@ -935,7 +1110,8 @@ export default function OrganizerLiveDashboard() {
                                             <div className="mt-5 w-full bg-white/5 text-white/50 py-2 rounded-xl text-center text-[10px] font-black uppercase border border-white/5 group-hover:bg-white/10 transition-colors shadow-inner">Available</div>
                                         )}
                                     </div>
-                                ))}
+                                    );
+                                })}
                             </div>
                         </div>
                     </div>
@@ -1670,22 +1846,107 @@ export default function OrganizerLiveDashboard() {
                                 />
                             </div>
 
-                            <div className="flex gap-4">
+                            <div className="flex flex-col gap-3">
                                 <button
-                                    onClick={() => {
-                                        setShowFeedbackModal(false);
-                                        router.push(`/dashboard/manage/${auctionId}/details`);
+                                    type="button"
+                                    disabled={isDownloadingPdf}
+                                    onClick={async () => {
+                                        if (!firebaseToken) return;
+                                        setIsDownloadingPdf(true);
+                                        toast.loading("Generating auction PDF report...", { id: "live-pdf" });
+                                        try {
+                                            await generateAuctionPdfReport(auctionId, firebaseToken);
+                                            toast.success("PDF report downloaded!", { id: "live-pdf" });
+                                        } catch (err: any) {
+                                            toast.error(err?.message || "Failed to generate PDF", { id: "live-pdf" });
+                                        } finally {
+                                            setIsDownloadingPdf(false);
+                                        }
                                     }}
-                                    className="flex-1 py-3.5 rounded-xl text-xs font-black uppercase bg-white/5 hover:bg-white/10 border border-white/10 transition-colors cursor-pointer text-white text-center font-poppins"
+                                    className="w-full py-3 rounded-xl text-xs font-black uppercase bg-white/10 hover:bg-white/15 border border-white/15 transition-colors cursor-pointer text-white flex items-center justify-center gap-2 font-poppins disabled:opacity-50"
                                 >
-                                    Skip
+                                    {isDownloadingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4 text-yellow-400" />}
+                                    {isDownloadingPdf ? "Generating PDF..." : "Download Full PDF Report"}
+                                </button>
+                                <div className="flex gap-4">
+                                    <button
+                                        onClick={() => {
+                                            setShowFeedbackModal(false);
+                                            router.push(`/dashboard/manage/${auctionId}/details`);
+                                        }}
+                                        className="flex-1 py-3.5 rounded-xl text-xs font-black uppercase bg-white/5 hover:bg-white/10 border border-white/10 transition-colors cursor-pointer text-white text-center font-poppins"
+                                    >
+                                        Skip
+                                    </button>
+                                    <button
+                                        onClick={handleSubmitFeedback}
+                                        disabled={submittingFeedback}
+                                        className="flex-1 py-3.5 rounded-xl text-xs font-black uppercase bg-yellow-500 hover:bg-yellow-400 text-[#012972] transition-colors cursor-pointer text-center disabled:opacity-50 font-poppins"
+                                    >
+                                        {submittingFeedback ? "Submitting..." : "Submit & Close"}
+                                    </button>
+                                </div>
+                            </div>
+                        </motion.div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+
+            {/* Pre-End Auction Warnings Modal */}
+            <AnimatePresence>
+                {endWarningData && (
+                    <motion.div
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        className="fixed inset-0 bg-black/80 backdrop-blur-md z-[9999] flex items-center justify-center p-4 text-white"
+                    >
+                        <motion.div
+                            initial={{ scale: 0.95, y: 20 }}
+                            animate={{ scale: 1, y: 0 }}
+                            exit={{ scale: 0.95, y: 20 }}
+                            className="bg-[#11111a] border border-amber-500/40 rounded-3xl p-7 max-w-lg w-full flex flex-col gap-5 shadow-[0_0_50px_rgba(245,158,11,0.2)]"
+                        >
+                            <div className="flex items-start gap-3">
+                                <div className="w-11 h-11 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0">
+                                    <AlertTriangle className="w-6 h-6 text-amber-400" />
+                                </div>
+                                <div>
+                                    <h3 className="text-lg font-black uppercase tracking-wide text-amber-300">
+                                        Pending Auction Warnings
+                                    </h3>
+                                    <p className="text-xs text-white/70 mt-1">
+                                        {endWarningData.message} Remaining UPCOMING players will be marked as UNSOLD if you proceed.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <ul className="space-y-2 bg-black/40 border border-white/10 rounded-2xl p-4">
+                                {endWarningData.warnings.map((w, idx) => (
+                                    <li key={idx} className="flex items-start gap-2 text-xs text-white/90">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400 mt-1.5 shrink-0" />
+                                        <span>{w.label}</span>
+                                    </li>
+                                ))}
+                            </ul>
+
+                            <div className="flex gap-3">
+                                <button
+                                    type="button"
+                                    onClick={() => setEndWarningData(null)}
+                                    className="flex-1 py-3 rounded-xl text-xs font-black uppercase bg-white/10 hover:bg-white/15 border border-white/15 transition-colors cursor-pointer text-white"
+                                >
+                                    Go Back
                                 </button>
                                 <button
-                                    onClick={handleSubmitFeedback}
-                                    disabled={submittingFeedback}
-                                    className="flex-1 py-3.5 rounded-xl text-xs font-black uppercase bg-yellow-500 hover:bg-yellow-400 text-[#012972] transition-colors cursor-pointer text-center disabled:opacity-50 font-poppins"
+                                    type="button"
+                                    onClick={() => {
+                                        setEndWarningData(null);
+                                        endAuction(true);
+                                    }}
+                                    className="flex-1 py-3 rounded-xl text-xs font-black uppercase bg-red-600 hover:bg-red-500 border border-red-400 transition-colors cursor-pointer text-white"
                                 >
-                                    {submittingFeedback ? "Submitting..." : "Submit & Close"}
+                                    Force End Auction
                                 </button>
                             </div>
                         </motion.div>

@@ -304,6 +304,159 @@ export class AuctionService {
     return auction;
   }
 
+  async getAuctionReport(id: string, userId: string, userRole: string) {
+    await validateAuctionAccess(this.prisma, id, userId, userRole || "USER");
+
+    const auction = await this.prisma.prisma.auction.findUnique({
+      where: { id },
+      include: {
+        categories: true,
+        teams: { orderBy: { purseSpent: "desc" } },
+        players: {
+          include: {
+            category: true,
+            team: { select: { id: true, name: true, shortName: true, logo: true } },
+          },
+          orderBy: [{ status: "asc" }, { soldPrice: "desc" }, { name: "asc" }],
+        },
+        bidhistories: { select: { teamId: true, amount: true } },
+      },
+    });
+
+    if (!auction) throw new NotFoundException("Auction not found");
+
+    const players = auction.players || [];
+    const teams = auction.teams || [];
+    const categories = auction.categories || [];
+    const bids = auction.bidhistories || [];
+
+    const soldPlayers = players
+      .filter((p: any) => p.status === "SOLD")
+      .sort((a: any, b: any) => Number(b.soldPrice || 0) - Number(a.soldPrice || 0));
+    const unsoldPlayers = players.filter((p: any) => p.status === "UNSOLD");
+    const upcomingPlayers = players.filter((p: any) => p.status === "UPCOMING");
+
+    const totalRevenue = soldPlayers.reduce((sum: number, p: any) => sum + Number(p.soldPrice || 0), 0);
+    const averagePrice = soldPlayers.length > 0 ? Math.round(totalRevenue / soldPlayers.length) : 0;
+    const mostExpensive = soldPlayers[0] || null;
+
+    const bidCountByTeam: Record<string, number> = {};
+    for (const b of bids as any[]) {
+      bidCountByTeam[b.teamId] = (bidCountByTeam[b.teamId] || 0) + 1;
+    }
+    const topBidTeamId = Object.keys(bidCountByTeam).sort(
+      (a, b) => (bidCountByTeam[b] || 0) - (bidCountByTeam[a] || 0),
+    )[0];
+    const mostAggressiveTeam = teams.find((t: any) => t.id === topBidTeamId) || null;
+
+    const initialBudget = Number(auction.budgetPerTeam || 0);
+    const teamAnalytics = teams.map((team: any) => {
+      const bought = soldPlayers.filter((p: any) => p.teamId === team.id);
+      const spent = Number(team.purseSpent || 0);
+      return {
+        id: team.id,
+        name: team.name,
+        shortName: team.shortName,
+        logo: team.logo,
+        purseSpent: spent,
+        purseRemaining: Math.max(0, initialBudget - spent),
+        playersCount: bought.length,
+        highestBuy: bought[0]
+          ? { name: bought[0].name, soldPrice: Number(bought[0].soldPrice || 0) }
+          : null,
+        players: bought.map((p: any) => ({
+          id: p.id,
+          name: p.name,
+          role: p.role,
+          soldPrice: Number(p.soldPrice || 0),
+          profilePic: p.profilePic,
+        })),
+      };
+    });
+
+    const categoryAnalytics = categories.map((cat: any) => {
+      const inCat = players.filter((p: any) => p.categoryId === cat.id);
+      const soldInCat = inCat
+        .filter((p: any) => p.status === "SOLD")
+        .sort((a: any, b: any) => Number(b.soldPrice || 0) - Number(a.soldPrice || 0));
+      const totalSpend = soldInCat.reduce((sum: number, p: any) => sum + Number(p.soldPrice || 0), 0);
+      return {
+        id: cat.id,
+        name: cat.name,
+        color: cat.color,
+        totalPlayers: inCat.length,
+        soldCount: soldInCat.length,
+        unsoldCount: inCat.filter((p: any) => p.status === "UNSOLD").length,
+        totalSpend,
+        highestBuy: soldInCat[0]
+          ? {
+              name: soldInCat[0].name,
+              soldPrice: Number(soldInCat[0].soldPrice || 0),
+              teamName: soldInCat[0].team?.name || "",
+            }
+          : null,
+      };
+    });
+
+    return {
+      auction: {
+        id: auction.id,
+        name: auction.name,
+        logo: auction.logo,
+        location: auction.location,
+        sportsType: auction.sportsType,
+        season: auction.season,
+        status: auction.status,
+        auctionDate: auction.auctionDate,
+        budgetPerTeam: initialBudget,
+        minBid: Number(auction.minBid || 0),
+      },
+      analytics: {
+        totalRevenue,
+        totalPlayers: players.length,
+        playersSold: soldPlayers.length,
+        playersUnsold: unsoldPlayers.length,
+        playersUpcoming: upcomingPlayers.length,
+        averagePrice,
+        totalBids: bids.length,
+        mostExpensive: mostExpensive
+          ? {
+              id: mostExpensive.id,
+              name: mostExpensive.name,
+              role: mostExpensive.role,
+              profilePic: mostExpensive.profilePic,
+              soldPrice: Number(mostExpensive.soldPrice || 0),
+              teamName: mostExpensive.team?.name || "",
+              categoryName: mostExpensive.category?.name || "",
+            }
+          : null,
+        mostAggressiveTeam: mostAggressiveTeam
+          ? {
+              id: mostAggressiveTeam.id,
+              name: mostAggressiveTeam.name,
+              shortName: mostAggressiveTeam.shortName,
+              bidsCount: bidCountByTeam[mostAggressiveTeam.id] || 0,
+            }
+          : null,
+        teamAnalytics,
+        categoryAnalytics,
+      },
+      teams: teamAnalytics,
+      players: players.map((p: any) => ({
+        id: p.id,
+        name: p.name,
+        role: p.role,
+        status: p.status,
+        basePrice: Number(p.basePrice || 0),
+        soldPrice: Number(p.soldPrice || 0),
+        profilePic: p.profilePic,
+        categoryName: p.category?.name || "Uncategorized",
+        teamName: p.team?.name || "",
+        teamShortName: p.team?.shortName || "",
+      })),
+    };
+  }
+
   // 4. Delete Auction — ADMIN/SUPER_ADMIN or owner only
   async remove(id: string, userId: string, userRole: string) {
     await validateAuctionOwnership(this.prisma, id, userId, userRole);

@@ -1004,6 +1004,7 @@ export class LiveAuctionService {
         id: true,
         organizerId: true,
         status: true,
+        minPlayersPerTeam: true,
       },
     });
 
@@ -1016,10 +1017,16 @@ export class LiveAuctionService {
       throw new UnauthorizedException("Only organizer or ADMIN can end auction");
     }
 
-    const totalAuctions = await this.prisma.prisma.auction.count({
-      where: { organizerId: auction.organizerId },
-    });
-    const isFirstAuction = totalAuctions <= 1;
+    const [completedAuctionsCount, existingFeedback] = await Promise.all([
+      this.prisma.prisma.auction.count({
+        where: { organizerId: auction.organizerId, status: "COMPLETED" },
+      }),
+      this.prisma.prisma.feedback.findUnique({
+        where: { userId: auction.organizerId },
+        select: { id: true },
+      }),
+    ]);
+    const isFirstAuction = completedAuctionsCount === 0 && !existingFeedback;
 
     if (auction.status === "COMPLETED") {
       return {
@@ -1042,33 +1049,74 @@ export class LiveAuctionService {
     }
 
     // ==============================
-    // 3. COUNT REMAINING PLAYERS
+    // 3. COUNT REMAINING PLAYERS & WARNING CHECKS
     // ==============================
     // DB = Source of Truth
-    const [upcomingCount, unsoldCount] = await Promise.all([
+    const [upcomingCount, unsoldCount, teams] = await Promise.all([
       this.prisma.prisma.player.count({
         where: { auctionId, status: "UPCOMING" },
       }),
       this.prisma.prisma.player.count({
         where: { auctionId, status: "UNSOLD" },
       }),
+      this.prisma.prisma.team.findMany({
+        where: { auctionId },
+        select: { id: true, name: true, playersCount: true },
+      }),
     ]);
 
     // Redis unsold count (live truth)
     const redisUnsold =
       (await this.redisService.getUnsoldCount(auctionId)) || 0;
+    const currentPlayer = await this.redisService.getCurrentPlayer(auctionId);
+    const minPlayers = Number(auction.minPlayersPerTeam || 0);
+    const teamsBelowMin = minPlayers > 0
+      ? teams.filter((t: any) => Number(t.playersCount || 0) < minPlayers)
+      : [];
+
+    const warnings: Array<{ code: string; label: string; count?: number }> = [];
+    if (upcomingCount > 0) {
+      warnings.push({
+        code: "UPCOMING_PLAYERS",
+        label: `${upcomingCount} player(s) have not been auctioned yet (UPCOMING).`,
+        count: upcomingCount,
+      });
+    }
+    const effectiveUnsold = Math.max(unsoldCount, redisUnsold);
+    if (effectiveUnsold > 0) {
+      warnings.push({
+        code: "UNSOLD_PLAYERS",
+        label: `${effectiveUnsold} player(s) are currently UNSOLD and have not been re-auctioned.`,
+        count: effectiveUnsold,
+      });
+    }
+    if (redisStatus === "BIDDING" && currentPlayer) {
+      warnings.push({
+        code: "ACTIVE_BIDDING",
+        label: `Bidding is currently in progress for ${currentPlayer.name}.`,
+      });
+    }
+    if (teamsBelowMin.length > 0) {
+      warnings.push({
+        code: "TEAMS_BELOW_MIN",
+        label: `${teamsBelowMin.length} team(s) have fewer than ${minPlayers} minimum players (${teamsBelowMin.map((t: any) => t.name).join(", ")}).`,
+        count: teamsBelowMin.length,
+      });
+    }
 
     // ==============================
     // 4. WARNING MODE (NON-FORCE)
     // ==============================
-    if (!force && (upcomingCount > 0 || redisUnsold > 0)) {
+    if (!force && warnings.length > 0) {
       return {
         status: "WARNING",
-        message: "Auction still has players remaining. Confirm to force end.",
+        message: "Your auction has pending items before completion.",
+        warnings,
         stats: {
           upcomingDB: upcomingCount,
           unsoldDB: unsoldCount,
           unsoldRedis: redisUnsold,
+          teamsBelowMin: teamsBelowMin.map((t: any) => t.name),
         },
       };
     }

@@ -14,6 +14,7 @@ import { PlayerService } from "./player.service";
 import { CreatePlayerDto } from "./dto/create-player.dto";
 import { AuthGuard } from "@nestjs/passport";
 import { UpdatePlayerDto } from "./dto/update-player.dto";
+import { BulkUpdatePlayersDto } from "./dto/bulk-update-players.dto";
 import {
   UseInterceptors,
   UploadedFile,
@@ -21,6 +22,7 @@ import {
   MaxFileSizeValidator,
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
+import { Throttle } from "@nestjs/throttler";
 
 @Controller("player")
 @UseGuards(AuthGuard("firebase-jwt"))
@@ -92,6 +94,15 @@ export class PlayerController {
     const limitNumber = limit ? parseInt(limit) : 20;
 
     return this.playerService.findAll(auctionId, req.user.id, req.user.role, pageNumber, limitNumber);
+  }
+
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
+  @Patch("bulk-update")
+  bulkUpdate(
+    @Body() dto: BulkUpdatePlayersDto,
+    @Request() req: any
+  ) {
+    return this.playerService.bulkUpdate(req.user.id, req.user.role, dto);
   }
 
   @Patch(":id")

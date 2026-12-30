@@ -30,6 +30,8 @@ export interface User {
     email: string;
     displayName: string;
     name: string;
+    mobile?: string | null;
+    city?: string | null;
     profileUrl?: string;
     photoURL?: string;
     role: UserRole;

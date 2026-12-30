@@ -833,8 +833,10 @@ export class LiveAuctionGateway
         payload.force || false,
       );
 
-      // FIX: Emit to correct room prefix "auction:auctionId"
-      this.server.to(`auction:${payload.auctionId}`).emit("auction_ended", result);
+      // Only broadcast auction_ended when the auction is actually completed
+      if (result?.status === "COMPLETED" || result?.status === "ALREADY_COMPLETED") {
+        this.server.to(`auction:${payload.auctionId}`).emit("auction_ended", result);
+      }
       return result;
     });
   }

@@ -8,11 +8,13 @@ import {
 } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuthGuard } from "@nestjs/passport";
+import { Throttle } from "@nestjs/throttler";
 
 @Controller("feedback")
 export class FeedbackController {
   constructor(private prisma: PrismaService) {}
 
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post()
   @UseGuards(AuthGuard("firebase-jwt"))
   async submitFeedback(

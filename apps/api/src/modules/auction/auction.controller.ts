@@ -13,6 +13,7 @@ import {
 import { AuctionService } from "./auction.service";
 import { CreateAuctionDto } from "./dto/create-auction.dto";
 import { AuthGuard } from "@nestjs/passport";
+import { Throttle } from "@nestjs/throttler";
 import { UpdateAuctionDto } from "./dto/update-auction.dto";
 
 /**
@@ -64,11 +65,13 @@ export class AuctionPublicController {
 export class AuctionController {
   constructor(private readonly auctionService: AuctionService) { }
 
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
   @Post()
   create(@Request() req: any, @Body() createAuctionDto: CreateAuctionDto) {
     return this.auctionService.create(req.user.id, createAuctionDto);
   }
 
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
   @Post("join")
   joinAuction(@Request() req: any, @Body("code") code: string) {
     return this.auctionService.joinAuction(req.user.id, code);
@@ -82,6 +85,11 @@ export class AuctionController {
   @Get()
   findAll(@Request() req: any) {
     return this.auctionService.findAllByUser(req.user.id, req.user.role);
+  }
+
+  @Get(":id/report")
+  getReport(@Param("id") id: string, @Request() req: any) {
+    return this.auctionService.getAuctionReport(id, req.user.id, req.user.role);
   }
 
   @Get(":id")

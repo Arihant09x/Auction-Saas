@@ -1,4 +1,4 @@
-import { Module } from "@nestjs/common";
+import { MiddlewareConsumer, Module, NestModule } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import configuration from "./config/configuration";
 import { PrismaModule } from "./prisma/prisma.module";
@@ -22,6 +22,8 @@ import { ContactModule } from "./modules/contact/contact.module";
 import { BlogsModule } from "./modules/blogs/blogs.module";
 import { UploadModule } from "./modules/upload/upload.module";
 import { UserModule } from "./modules/user/user.module";
+import { SecurityModule } from "./modules/security/security.module";
+import { SecurityMiddleware } from "./modules/security/security.middleware";
 
 @Module({
   imports: [
@@ -55,6 +57,7 @@ import { UserModule } from "./modules/user/user.module";
     BlogsModule,
     UploadModule,
     UserModule,
+    SecurityModule,
   ],
   controllers: [],
   providers: [
@@ -68,4 +71,8 @@ import { UserModule } from "./modules/user/user.module";
     },
   ],
 })
-export class AppModule { }
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(SecurityMiddleware).forRoutes("*path");
+  }
+}

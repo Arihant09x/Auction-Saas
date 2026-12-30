@@ -30,8 +30,10 @@ import {
     Import,
     TrendingUp,
     AlertCircle,
-    Loader2
+    Loader2,
+    FileDown
 } from "lucide-react";
+import { generateAuctionPdfReport } from "../../../../../lib/auction-pdf";
 
 export default function AuctionDetailsPage() {
     const router = useRouter();
@@ -51,6 +53,24 @@ export default function AuctionDetailsPage() {
     const [isDeleting, setIsDeleting] = useState(false);
     const [importSourceId, setImportSourceId] = useState("");
     const [isImporting, setIsImporting] = useState(false);
+    const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+
+    const handleDownloadPdf = async () => {
+        if (!firebaseToken) {
+            toast.error("Authentication required to download report");
+            return;
+        }
+        setIsGeneratingPdf(true);
+        toast.loading("Generating full auction PDF report...", { id: "pdf-report" });
+        try {
+            await generateAuctionPdfReport(auctionId, firebaseToken);
+            toast.success("Auction PDF report downloaded!", { id: "pdf-report" });
+        } catch (err: any) {
+            toast.error(err?.message || "Failed to generate PDF report", { id: "pdf-report" });
+        } finally {
+            setIsGeneratingPdf(false);
+        }
+    };
 
     // Booster form state
     const [boosterForm, setBoosterForm] = useState({ boosterName: "", afterValue: "" });
@@ -331,6 +351,15 @@ export default function AuctionDetailsPage() {
 
             <div className="flex justify-between items-center mb-6 flex-wrap gap-3">
                 <h1 className="text-[28px] sm:text-[32px] font-bold text-gray-900 drop-shadow-sm uppercase tracking-tight">AUCTION DETAIL</h1>
+                <button
+                    type="button"
+                    onClick={handleDownloadPdf}
+                    disabled={isGeneratingPdf}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#012972] hover:bg-[#0d44b5] text-white text-xs sm:text-sm font-bold shadow-md border border-[#FFBA00] transition-colors cursor-pointer disabled:opacity-60"
+                >
+                    {isGeneratingPdf ? <Loader2 size={16} className="animate-spin" /> : <FileDown size={16} className="text-[#FFBA00]" />}
+                    {isGeneratingPdf ? "Generating PDF..." : "Download Full PDF Report"}
+                </button>
             </div>
 
             <motion.div variants={containerVariants} initial="hidden" animate="show" className="flex flex-col gap-6 max-w-[1400px]">

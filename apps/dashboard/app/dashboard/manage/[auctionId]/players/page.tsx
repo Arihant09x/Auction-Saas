@@ -91,6 +91,63 @@ export default function ManagePlayersPage() {
     // stale data after add/edit/delete while the refetch is in flight.
     const [isRefreshingList, setIsRefreshingList] = useState(false);
 
+    // ── Bulk Edit state (only Category & Role allowed) ─────────────────────
+    const [bulkEditMode, setBulkEditMode] = useState(false);
+    const [selectedPlayerIds, setSelectedPlayerIds] = useState<string[]>([]);
+    const [bulkCategoryId, setBulkCategoryId] = useState<string>("__NO_CHANGE__");
+    const [bulkRole, setBulkRole] = useState<string>("__NO_CHANGE__");
+    const [isBulkUpdating, setIsBulkUpdating] = useState(false);
+
+    const togglePlayerSelection = (id: string) => {
+        setSelectedPlayerIds((prev) =>
+            prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+        );
+    };
+
+    const handleBulkUpdate = async () => {
+        if (selectedPlayerIds.length === 0) {
+            toast.error("Select at least one player to bulk edit.");
+            return;
+        }
+        if (bulkCategoryId === "__NO_CHANGE__" && bulkRole === "__NO_CHANGE__") {
+            toast.error("Choose a Category or Role to update.");
+            return;
+        }
+        setIsBulkUpdating(true);
+        try {
+            const payload: Record<string, any> = {
+                auctionId,
+                playerIds: selectedPlayerIds,
+            };
+            if (bulkCategoryId !== "__NO_CHANGE__") {
+                payload.categoryId = bulkCategoryId === "__NONE__" ? null : bulkCategoryId;
+            }
+            if (bulkRole !== "__NO_CHANGE__") {
+                payload.role = bulkRole;
+            }
+
+            const res = await fetch(`${apiUrl}/player/bulk-update`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${firebaseToken}`,
+                },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data?.message || "Bulk update failed");
+            }
+
+            toast.success(data?.data?.message || data?.message || "Players updated! Refreshing...");
+            window.location.reload();
+        } catch (err: any) {
+            toast.error(err?.message || "Failed to apply bulk edit");
+        } finally {
+            setIsBulkUpdating(false);
+        }
+    };
+
     // UPLOAD STATES
     const [uploadMethod, setUploadMethod] = useState<"MANUAL" | "BULK">("MANUAL");
     const [csvFile, setCsvFile] = useState<File | null>(null);
@@ -438,44 +495,143 @@ export default function ManagePlayersPage() {
                         </span>
                     )}
                 </div>
-                <button
-                    onClick={() => {
-                        if (showForm && !editingPlayerId) {
-                            setShowForm(false);
-                        } else {
-                            cancelEditing();
-                            setShowForm(true);
-                        }
-                    }}
-                    className="w-full sm:w-auto bg-[#0C3278] flex gap-2 justify-center items-center text-white px-6 py-2.5 text-sm rounded-full font-bold shadow-md hover:bg-[#082254] transition-colors border border-[#FFBA00] cursor-pointer"
-                >
-                    {showForm && !editingPlayerId ? <> <X size={20} />Close</> : <> <Plus size={20} /> Add Player</>}
-                </button>
+                <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setBulkEditMode((v) => !v);
+                            setSelectedPlayerIds([]);
+                            setBulkCategoryId("__NO_CHANGE__");
+                            setBulkRole("__NO_CHANGE__");
+                        }}
+                        className={`flex-1 sm:flex-initial flex gap-2 justify-center items-center px-5 py-2.5 text-sm rounded-full font-bold shadow-sm border transition-colors cursor-pointer ${bulkEditMode ? "bg-[#FFBA00] text-[#012972] border-[#0C3278]" : "bg-white text-[#0C3278] border-gray-300 hover:bg-gray-50"}`}
+                    >
+                        <Pencil size={16} />
+                        {bulkEditMode ? "Exit Bulk Edit" : "Bulk Edit"}
+                    </button>
+                    <button
+                        onClick={() => {
+                            if (showForm && !editingPlayerId) {
+                                setShowForm(false);
+                            } else {
+                                cancelEditing();
+                                setShowForm(true);
+                            }
+                        }}
+                        className="flex-1 sm:flex-initial bg-[#0C3278] flex gap-2 justify-center items-center text-white px-6 py-2.5 text-sm rounded-full font-bold shadow-md hover:bg-[#082254] transition-colors border border-[#FFBA00] cursor-pointer"
+                    >
+                        {showForm && !editingPlayerId ? <> <X size={20} />Close</> : <> <Plus size={20} /> Add Player</>}
+                    </button>
+                </div>
             </div>
 
             <div className={`grid gap-8 ${showForm ? "lg:grid-cols-[1fr_480px]" : "grid-cols-1"}`}>
 
                 {/* DB PREVIEW SECTION (Left Side) */}
                 <div className="bg-gray-50 rounded-[20px] shadow-inner border border-gray-200 p-6 flex flex-col min-h-[600px] order-2 lg:order-1">
-                    <h3 className="font-bold text-gray-800 text-lg mb-4 flex items-center gap-2">
-                        <Users size={20} className="text-[#012972]" /> Auction Roster <span className="text-sm font-semibold text-gray-400 bg-white px-2 py-0.5 rounded-full border font-[Poppins]">{totalPlayers} Total</span>
-                    </h3>
+                    <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                        <h3 className="font-bold text-gray-800 text-lg flex items-center gap-2">
+                            <Users size={20} className="text-[#012972]" /> Auction Roster <span className="text-sm font-semibold text-gray-400 bg-white px-2 py-0.5 rounded-full border font-[Poppins]">{totalPlayers} Total</span>
+                        </h3>
+                        {bulkEditMode && players.length > 0 && (
+                            <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedPlayerIds(players.map((p: any) => p.id))}
+                                    className="px-3 py-1 text-xs font-bold rounded-lg bg-white border border-gray-300 text-gray-700 hover:bg-gray-100 cursor-pointer"
+                                >
+                                    Select Page ({players.length})
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedPlayerIds([])}
+                                    className="px-3 py-1 text-xs font-bold rounded-lg bg-white border border-gray-300 text-gray-500 hover:bg-gray-100 cursor-pointer"
+                                >
+                                    Clear
+                                </button>
+                            </div>
+                        )}
+                    </div>
+
+                    {bulkEditMode && (
+                        <div className="mb-4 p-4 rounded-xl bg-white border-2 border-[#0C3278]/20 shadow-sm flex flex-col md:flex-row items-stretch md:items-end gap-3">
+                            <div className="text-xs font-bold text-[#0C3278] md:self-center shrink-0">
+                                {selectedPlayerIds.length} selected
+                            </div>
+                            <div className="flex-1">
+                                <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">Category (Allowed)</label>
+                                <select
+                                    value={bulkCategoryId}
+                                    onChange={(e) => setBulkCategoryId(e.target.value)}
+                                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-gray-300 bg-white text-gray-800 outline-none focus:border-[#0C3278]"
+                                >
+                                    <option value="__NO_CHANGE__">-- Keep Existing Category --</option>
+                                    <option value="__NONE__">Uncategorized (None)</option>
+                                    {categories.map((c: any) => (
+                                        <option key={c.id} value={c.id}>{c.name}</option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div className="flex-1">
+                                <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">Role (Allowed)</label>
+                                <select
+                                    value={bulkRole}
+                                    onChange={(e) => setBulkRole(e.target.value)}
+                                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-gray-300 bg-white text-gray-800 outline-none focus:border-[#0C3278]"
+                                >
+                                    <option value="__NO_CHANGE__">-- Keep Existing Role --</option>
+                                    <option value="BATSMAN">Batsman</option>
+                                    <option value="BOWLER">Bowler</option>
+                                    <option value="ALL_ROUNDER">All Rounder</option>
+                                    <option value="WICKET_KEEPER">Wicket Keeper</option>
+                                </select>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={handleBulkUpdate}
+                                disabled={isBulkUpdating || selectedPlayerIds.length === 0}
+                                className="px-5 py-2 rounded-lg bg-[#0C3278] hover:bg-[#082254] text-white text-xs font-bold cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2 shrink-0"
+                            >
+                                {isBulkUpdating && <Loader2 size={14} className="animate-spin" />}
+                                Apply &amp; Refresh
+                            </button>
+                        </div>
+                    )}
 
                     {totalPlayers === 0 ? (
                         <div className="flex-1 border border-dashed border-gray-300 rounded-xl flex items-center justify-center text-gray-400 font-medium">No players added for this auction.</div>
                     ) : (
                         <motion.div variants={listVariants} initial="hidden" animate="show" className={`grid gap-3 overflow-y-auto pr-2 custom-scrollbar  flex-1 ${showForm ? "grid-cols-1 lg:grid-cols-2" : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"}`}>
                             <AnimatePresence>
-                                {players.map((p: any, idx: number) => (
-                                    <motion.div variants={itemVariants} initial="hidden" animate="show" exit={{ opacity: 0, scale: 0.9 }} key={p.id || idx} className="bg-white border border-gray-200 p-4 rounded-xl flex flex-col gap-2 shadow-sm relative group overflow-hidden hover:translate-y-[-2px] h-fit">
+                                {players.map((p: any, idx: number) => {
+                                    const isSelected = selectedPlayerIds.includes(p.id);
+                                    return (
+                                    <motion.div
+                                        variants={itemVariants}
+                                        initial="hidden"
+                                        animate="show"
+                                        exit={{ opacity: 0, scale: 0.9 }}
+                                        key={p.id || idx}
+                                        onClick={bulkEditMode ? () => togglePlayerSelection(p.id) : undefined}
+                                        className={`bg-white border p-4 rounded-xl flex flex-col gap-2 shadow-sm relative group overflow-hidden hover:translate-y-[-2px] h-fit ${bulkEditMode ? "cursor-pointer" : ""} ${isSelected ? "border-[#0C3278] ring-2 ring-[#FFBA00]" : "border-gray-200"}`}
+                                    >
                                         <div className="flex items-center gap-3">
+                                            {bulkEditMode && (
+                                                <input
+                                                    type="checkbox"
+                                                    checked={isSelected}
+                                                    onChange={() => togglePlayerSelection(p.id)}
+                                                    onClick={(e) => e.stopPropagation()}
+                                                    className="w-4 h-4 accent-[#0C3278] shrink-0 cursor-pointer"
+                                                />
+                                            )}
                                             {p.profilePic ? (
                                                 <img src={p.profilePic} alt={p.name} className="w-10 h-10 rounded-full object-cover border" />
                                             ) : (
                                                 <img src={`https://ui-avatars.com/api/?name=${p.name}&background=012972&color=FFBA00&size=88`} alt={p.name} className="w-10 h-10 rounded-full object-cover border" />
                                             )}
                                             <div className="flex-1 flex flex-col">
-                                                <span className="font-bold text-gray-900 leading-tight">{p.name} <span className="text-gray-400 font-normal text-xs">Age:{p.age || 'N/A'}</span></span>
+                                                <span className="font-bold text-gray-900 leading-tight">{p.name} <p className="text-gray-400 font-normal text-xs">Age:{p.age || 'N/A'}</p></span>
                                                 <span className="text-[10px] text-gray-500 font-semibold uppercase">{p.role}</span>
                                             </div>
                                             <div className="flex flex-col items-end gap-1">
@@ -505,7 +661,8 @@ export default function ManagePlayersPage() {
                                             <button onClick={() => deletePlayer(p.id)} className="text-gray-600 hover:text-red-500 transition-colors p-1.5"><Trash2 size={14} /></button>
                                         </div>
                                     </motion.div>
-                                ))}
+                                    );
+                                })}
                             </AnimatePresence>
                         </motion.div>
                     )}
