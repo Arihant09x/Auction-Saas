@@ -11,6 +11,7 @@ import { usePayment } from "../../../../../hooks/usePayment";
 import { useAuthStore } from "../../../../../store/auth.store";
 import { PageSkeleton } from "../../../../../components/ui/PageSkeleton";
 import { posthog } from "../../../../../lib/posthog";
+import { trackEvent } from "@/lib/gtag";
 import {
     Crown, Check, Zap, Shield, Star,
     Sparkles, Loader2, ChevronRight, XCircle,
@@ -148,6 +149,7 @@ export default function PaymentPage() {
             const res = await refetchAuction();
             const updated = res?.data;
             if (updated?.isPaid && updated?.planTier === tierKey) {
+                trackEvent("plan_upgraded", { plan: tierKey });
                 toast.success("Payment confirmed! Your plan has been upgraded.", { id: "payment-verify" });
                 setSuccessData({
                     plan: tierKey,
@@ -207,6 +209,7 @@ export default function PaymentPage() {
                             amount: orderData.amount / 100,
                             order_id: orderData.orderId,
                         });
+                        trackEvent("plan_upgraded", { plan: tierKey });
                         toast.success("Payment received! Your plan has been upgraded.", { id: "payment-verify" });
                         setSuccessData({
                             plan: tierKey,

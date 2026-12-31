@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { Star, Trophy, Zap, Lock } from "lucide-react";
+import { trackEvent } from "@/lib/gtag";
 
 // ─── Real API: replace with → import { auctionApi } from "@/lib/api-client";
 // ─── const stats = await auctionApi.getStats(); // GET /stats
@@ -117,12 +118,14 @@ export function HeroSection() {
                         <div className="flex flex-col sm:flex-row gap-4 justify-center lg:justify-start mb-12">
                             <a
                                 href={`${DASHBOARD_URL}/create`}
+                                onClick={() => trackEvent("cta_click", { location: "hero", label: "Start Now" })}
                                 className="btn-brand text-base"
                             >
                                 Start Now
                             </a>
                             <a
                                 href="#todays-auction"
+                                onClick={() => trackEvent("cta_click", { location: "hero", label: "Watch Demo" })}
                                 className="btn-outline text-base flex items-center justify-center gap-2.5"
                             >
                                 {/* Play icon */}

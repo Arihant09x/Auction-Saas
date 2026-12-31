@@ -38,6 +38,7 @@ import {
   MediaItem,
 } from "../../../lib/admin-blogs-api";
 import { uploadImage } from "@/app/actions/cloudinary";
+import { trackEvent } from "@/lib/gtag";
 
 const BlogEditor = dynamic(() => import("@/components/BlogEditor"), {
   ssr: false,
@@ -213,6 +214,7 @@ export default function AdminCmsPage() {
       toast.success(
         editingArticleId ? "Article updated successfully!" : "Article created successfully!"
       );
+      trackEvent("admin_action", { action: editingArticleId ? "update_blog" : "create_blog" });
       queryClient.invalidateQueries({ queryKey: ["admin-blogs"] });
       setEditingArticleId(saved.id);
     },
@@ -230,6 +232,7 @@ export default function AdminCmsPage() {
     onSuccess: () => {
       toast.dismiss("delete-blog");
       toast.success("Article deleted successfully");
+      trackEvent("admin_action", { action: "delete_blog" });
       queryClient.invalidateQueries({ queryKey: ["admin-blogs"] });
     },
     onError: (err: any) => {
@@ -246,6 +249,7 @@ export default function AdminCmsPage() {
     onSuccess: () => {
       toast.dismiss("duplicate-blog");
       toast.success("Article duplicated as draft");
+      trackEvent("admin_action", { action: "duplicate_blog" });
       queryClient.invalidateQueries({ queryKey: ["admin-blogs"] });
     },
     onError: (err: any) => {

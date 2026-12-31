@@ -5,6 +5,7 @@ import { useAuthStore } from "../../../store/auth.store";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { adminAuditApi, AuditLogEntry } from "../../../lib/admin-api";
 import { toast } from "sonner";
+import { trackEvent } from "@/lib/gtag";
 import {
   ShieldCheck,
   RotateCcw,
@@ -50,6 +51,7 @@ export default function AdminAuditPage() {
     mutationFn: (logId: string) => adminAuditApi.undoAction(firebaseToken!, logId),
     onSuccess: () => {
       toast.success("Action undone successfully!");
+      trackEvent("admin_action", { action: "undo_audit_action" });
       qc.invalidateQueries({ queryKey: ["admin-audit-logs"] });
       qc.invalidateQueries({ queryKey: ["admin-users"] });
     },

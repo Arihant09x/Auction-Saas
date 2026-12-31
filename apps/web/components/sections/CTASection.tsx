@@ -1,3 +1,7 @@
+"use client";
+
+import { trackEvent } from "@/lib/gtag";
+
 const DASHBOARD_URL = process.env["NEXT_PUBLIC_DASHBOARD_URL"] ?? "http://localhost:3002";
 
 export function CTASection() {
@@ -34,6 +38,7 @@ export function CTASection() {
                         <div className="flex flex-col sm:flex-row gap-4 justify-center">
                             <a
                                 href={`${DASHBOARD_URL}/register`}
+                                onClick={() => trackEvent("cta_click", { location: "cta_banner", label: "Create Free Account" })}
                                 className="group inline-flex items-center justify-center gap-2 px-8 py-4 rounded-2xl bg-white text-primary font-bold text-base shadow-xl hover:shadow-2xl hover:-translate-y-1 transition-all duration-300"
                             >
                                 Create Free Account
@@ -43,6 +48,7 @@ export function CTASection() {
                             </a>
                             <a
                                 href="mailto:sales@bidarena.io"
+                                onClick={() => trackEvent("cta_click", { location: "cta_banner", label: "Talk to Sales" })}
                                 className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded-2xl bg-white/10 border border-white/30 text-white font-semibold text-base hover:bg-white/20 transition-all duration-200"
                             >
                                 Talk to Sales

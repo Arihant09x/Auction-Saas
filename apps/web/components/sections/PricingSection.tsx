@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { trackEvent } from "@/lib/gtag";
 
 const DASHBOARD_URL = process.env["NEXT_PUBLIC_DASHBOARD_URL"] ?? "http://localhost:3002";
 
@@ -177,6 +178,7 @@ export function PricingSection() {
                                     {/* CTA */}
                                     <Link
                                         href={targetUrl}
+                                        onClick={() => trackEvent("cta_click", { location: "pricing", label: `Select ${plan.label}` })}
                                         className="block text-center py-3 rounded-xl font-bold text-sm transition-all duration-200"
                                         style={
                                             plan.popular

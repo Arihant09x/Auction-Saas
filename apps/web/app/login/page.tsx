@@ -17,6 +17,7 @@ import {
   signInWithEmailAndPassword,
   GoogleAuthProvider,
   signInWithPopup,
+  getAdditionalUserInfo,
   sendPasswordResetEmail,
   sendEmailVerification,
   updateProfile,
@@ -27,8 +28,9 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 
-// ✅ Import posthog wrapper
+// ✅ Import posthog & GA4 wrappers
 import { posthog } from "@/lib/posthog";
+import { trackEvent } from "@/lib/gtag";
 
 // Zod Schemas
 const loginSchema = z.object({
@@ -269,6 +271,7 @@ export default function LoginPage() {
       await syncUserToDatabase(createdUser.uid, dbPayload, idToken);
 
       posthog.capture("user_registration_success", { method: "email" });
+      trackEvent("sign_up", { method: "email" });
       setRegStep("verify_sent");
       toast.success("Account created! A verification email has been sent to your inbox.");
     } catch (err: any) {
@@ -409,6 +412,7 @@ export default function LoginPage() {
         plan: "free",
       });
       posthog.capture("user_login_success", { method: "password", role });
+      trackEvent("login", { method: "email" });
 
       toast.success("Glad to see you back! Opening your dashboard...");
 
@@ -474,6 +478,12 @@ export default function LoginPage() {
         plan: "free",
       });
       posthog.capture("user_login_success", { method: "google", role });
+      const additionalInfo = getAdditionalUserInfo(cred);
+      if (additionalInfo?.isNewUser) {
+        trackEvent("sign_up", { method: "google" });
+      } else {
+        trackEvent("login", { method: "google" });
+      }
 
       toast.success("Successfully signed in with Google!");
 

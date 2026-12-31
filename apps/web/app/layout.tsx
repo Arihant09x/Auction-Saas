@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
-import { GoogleAnalytics } from "@next/third-parties/google";
+import { GoogleAnalytics } from "@/components/GoogleAnalytics";
 import "@repo/ui/globals.css";
 import { Providers } from "./providers";
 import { CanonicalHeader } from "../components/CanonicalHeader";
@@ -108,8 +108,8 @@ export default function RootLayout({
         sizes="128x128"
         type="image/x-icon "
       />
-      <GoogleAnalytics gaId="G-RCB2M0CT5W" />
       <body className="min-h-screen bg-background font-sans antialiased">
+        <GoogleAnalytics />
         <Script id="microsoft-clarity" strategy="afterInteractive">
           {`
             (function(c,l,a,r,i,t,y){

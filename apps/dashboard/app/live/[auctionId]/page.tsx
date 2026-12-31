@@ -9,6 +9,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Users, LayoutDashboard, Settings, User, Trophy, Play, CheckCircle, XCircle, RotateCcw, AlertTriangle, Menu, Maximize, Monitor, Loader2, Lock, Zap, PartyPopper, Star, Eye, EyeOff, ChevronLeft, ChevronRight, Pencil, FileDown } from "lucide-react";
 import confetti from "canvas-confetti";
 import { posthog } from "@/lib/posthog";
+import { trackEvent } from "@/lib/gtag";
 import { generateAuctionPdfReport } from "../../../lib/auction-pdf";
 
 const auctionLogo = "/final-1.png";
@@ -262,6 +263,7 @@ export default function OrganizerLiveDashboard() {
 
     // Setup Socket (avoid reconnecting when firebaseToken refreshes on an already-connected socket)
     const connectedAuctionRef = useRef<string | null>(null);
+    const trackedPublishedRef = useRef<string | null>(null);
     useEffect(() => {
         if (!firebaseToken || !auctionId) return;
         if (socketRef.current && connectedAuctionRef.current === auctionId) {
@@ -284,6 +286,10 @@ export default function OrganizerLiveDashboard() {
             toast.dismiss("socket-disconnect");
             toast.success("Connected to auction server!", { duration: 3000 });
             socket.emit("init_auction", { auctionId });
+            if (trackedPublishedRef.current !== auctionId) {
+                trackedPublishedRef.current = auctionId;
+                trackEvent("auction_published", {});
+            }
             try {
                 const savedViewer = window.localStorage.getItem("showViewerCount");
                 const enabled = savedViewer === null ? true : savedViewer === "true";
@@ -600,6 +606,7 @@ export default function OrganizerLiveDashboard() {
             teamId,
             amount: nextBidAmount,
         });
+        trackEvent("bid_placed", {});
     };
 
     const markSold = () => socketRef.current?.emit("mark_sold", { auctionId });

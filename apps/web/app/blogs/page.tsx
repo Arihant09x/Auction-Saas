@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { blogsApi, InternalBlogArticle } from "@/lib/api-client";
+import { trackEvent } from "@/lib/gtag";
 import { Navbar } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { motion } from "framer-motion";
@@ -33,6 +34,15 @@ export default function BlogListingPage() {
   const [isTagOpen, setIsTagOpen] = useState(true);
 
   const limit = 9;
+
+  useEffect(() => {
+    const term = search.trim();
+    if (term.length < 2) return;
+    const timer = setTimeout(() => {
+      trackEvent("search", { search_term: term.slice(0, 100) });
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   // Fetch blogs list
   const { data: blogsData, isLoading: isLoadingBlogs } = useQuery({
@@ -237,6 +247,9 @@ export default function BlogListingPage() {
                             type="checkbox"
                             checked={isSelected}
                             onChange={() => {
+                              if (!isSelected) {
+                                trackEvent("filter_used", { type: "category", value: cat.slug });
+                              }
                               setSelectedCategory(isSelected ? null : cat.slug);
                               setSelectedTag(null);
                               setPage(1);
@@ -289,6 +302,9 @@ export default function BlogListingPage() {
                             type="checkbox"
                             checked={isSelected}
                             onChange={() => {
+                              if (!isSelected) {
+                                trackEvent("filter_used", { type: "tag", value: t.slug });
+                              }
                               setSelectedTag(isSelected ? null : t.slug);
                               setSelectedCategory(null);
                               setPage(1);

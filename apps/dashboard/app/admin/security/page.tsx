@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useAuthStore } from "../../../store/auth.store";
 import { toast } from "sonner";
+import { trackEvent } from "@/lib/gtag";
 import {
   ShieldAlert,
   ShieldCheck,
@@ -185,6 +186,7 @@ export default function AdminSecurityPage() {
       });
       if (!res.ok) throw new Error("Failed to block IP");
       toast.success(`Blocked IP ${ip.trim()}`);
+      trackEvent("admin_action", { action: "block_ip" });
       setIpToBlock("");
       setBlockReason("");
       fetchOverview();
@@ -202,6 +204,7 @@ export default function AdminSecurityPage() {
       });
       if (!res.ok) throw new Error("Failed to unblock IP");
       toast.success(`Unblocked IP ${ip}`);
+      trackEvent("admin_action", { action: "unblock_ip" });
       fetchOverview();
     } catch (err: any) {
       toast.error(err?.message || "Unblock failed");

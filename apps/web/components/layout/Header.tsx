@@ -6,6 +6,7 @@ import Image from "next/image";
 import { Menu, X, UserPlus, User } from "lucide-react";
 import { Button } from "@repo/ui/button";
 import { motion, AnimatePresence } from "framer-motion";
+import { trackEvent } from "@/lib/gtag";
 
 const DASHBOARD_URL = process.env["NEXT_PUBLIC_DASHBOARD_URL"] ?? "http://localhost:3002";
 
@@ -154,7 +155,11 @@ export function Navbar() {
                             ))}
                             {user ? (
                                 <div className="flex items-center gap-4 ml-2">
-                                    <Link href={`${DASHBOARD_URL}/dashboard/organizer`} className="px-5 py-2 text-white font-bold text-base rounded-[10px] hover:bg-white/10 transition-colors">
+                                    <Link
+                                        href={`${DASHBOARD_URL}/dashboard/organizer`}
+                                        onClick={() => trackEvent("cta_click", { location: "header", label: "Dashboard" })}
+                                        className="px-5 py-2 text-white font-bold text-base rounded-[10px] hover:bg-white/10 transition-colors"
+                                    >
                                         Dashboard
                                     </Link>
                                     <div className="flex items-center gap-2 bg-white/10 rounded-full pl-2 pr-4 py-1 border border-white/20">
@@ -187,6 +192,7 @@ export function Navbar() {
                             ) : (
                                 <Button
                                     href="/login"
+                                    onClick={() => trackEvent("cta_click", { location: "header", label: "Login" })}
                                     className="flex items-center gap-2 border border-[#0C3278] font-bold text-[15px] px-6 py-2 font-epilogue transition-all duration-200 hover:scale-105 active:scale-95 focus:ring-2 focus:ring-[#FFBA00] focus:outline-none"
                                     style={{
                                         background: "#FFBA00",

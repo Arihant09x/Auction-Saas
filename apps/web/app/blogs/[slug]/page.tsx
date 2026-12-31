@@ -12,6 +12,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { blogsApi, InternalBlogArticle } from "@/lib/api-client";
+import { trackEvent } from "@/lib/gtag";
 import { Navbar } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { motion, AnimatePresence } from "framer-motion";
@@ -55,6 +56,7 @@ export default function SingleBlogPage() {
   const [showInfoDialog, setShowInfoDialog] = useState(false);
   const articleRef = useRef<HTMLDivElement | null>(null);
   const mainContentRef = useRef<HTMLDivElement | null>(null);
+  const trackedBlogSlugRef = useRef<string | null>(null);
 
   // Fetch single blog article
   const { data: blog, isLoading, error } = useQuery({
@@ -68,8 +70,13 @@ export default function SingleBlogPage() {
   useEffect(() => {
     if (blog?.id) {
       blogsApi.recordView(blog.id).catch(() => null);
+      const blogSlug = blog.slug || slug;
+      if (blogSlug && trackedBlogSlugRef.current !== blogSlug) {
+        trackedBlogSlugRef.current = blogSlug;
+        trackEvent("blog_view", { blog_slug: blogSlug });
+      }
     }
-  }, [blog?.id]);
+  }, [blog?.id, blog?.slug, slug]);
 
   // Initialize like state from blog data
   useEffect(() => {

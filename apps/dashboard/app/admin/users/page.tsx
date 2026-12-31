@@ -5,6 +5,7 @@ import { useAuthStore } from "../../../store/auth.store";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { adminUsersApi, AdminUser } from "../../../lib/admin-api";
 import { toast } from "sonner";
+import { trackEvent } from "@/lib/gtag";
 import {
   Search,
   Users,
@@ -84,9 +85,10 @@ export default function AdminUsersPage() {
 
   // ─── Mutations ────────────────────────────────────────────────────────────
 
-  const mutOpts = (label: string) => ({
+  const mutOpts = (label: string, actionName: string) => ({
     onSuccess: () => {
       toast.success(label);
+      trackEvent("admin_action", { action: actionName });
       qc.invalidateQueries({ queryKey: ["admin-users"] });
       if (detailUserId) qc.invalidateQueries({ queryKey: ["admin-user-detail", detailUserId] });
     },
@@ -95,25 +97,26 @@ export default function AdminUsersPage() {
 
   const suspendMut = useMutation({
     mutationFn: (id: string) => adminUsersApi.suspendUser(firebaseToken!, id),
-    ...mutOpts("User suspended"),
+    ...mutOpts("User suspended", "suspend_user"),
   });
   const banMut = useMutation({
     mutationFn: (id: string) => adminUsersApi.banUser(firebaseToken!, id),
-    ...mutOpts("User banned"),
+    ...mutOpts("User banned", "ban_user"),
   });
   const restoreMut = useMutation({
     mutationFn: (id: string) => adminUsersApi.restoreUser(firebaseToken!, id),
-    ...mutOpts("User restored to ACTIVE"),
+    ...mutOpts("User restored to ACTIVE", "restore_user"),
   });
   const resetMut = useMutation({
     mutationFn: (id: string) => adminUsersApi.resetSession(firebaseToken!, id),
-    ...mutOpts("Session reset — user will be logged out"),
+    ...mutOpts("Session reset — user will be logged out", "reset_session"),
   });
   const roleMut = useMutation({
     mutationFn: ({ id, role }: { id: string; role: string }) =>
       adminUsersApi.changeRole(firebaseToken!, id, role),
     onSuccess: () => {
       toast.success("Role changed");
+      trackEvent("admin_action", { action: "change_role" });
       qc.invalidateQueries({ queryKey: ["admin-users"] });
       setRoleChangeTarget(null);
     },
